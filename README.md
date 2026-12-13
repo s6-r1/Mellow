@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="dist/Mellow-1.0.1.dmg">Download Installer (v1.0.1 .dmg)</a> ·
+  <a href="dist/Mellow-1.0.2.dmg">Download Installer (v1.0.2 .dmg)</a> ·
   <a href="#features--functions">Features</a> ·
   <a href="#installation-dmg">Installation</a> ·
   <a href="#building-from-source">Build from Source</a>
@@ -19,7 +19,7 @@
 
 ## Overview
 
-**Mellow** is a fast, native macOS desktop client for Moodle built entirely with Apple frameworks (**SwiftUI**, **SwiftData**, **WebKit**, **PDFKit**, **Vision**, and **Security**), with zero third-party dependencies. It brings your courses, Material PDFs, embedded videos, deadlines, quizzes, and grades into a unified macOS workspace with offline caching and multi-account support.
+**Mellow** is a fast, native macOS desktop client for Moodle built entirely with Apple frameworks (**SwiftUI**, **SwiftData**, **WebKit**, **PDFKit**, **Vision**, and **Security**), with zero third-party dependencies. It brings your courses, Material PDFs, embedded videos, deadlines, quizzes, and grades into a unified macOS workspace with offline caching, multi-account support, and built-in GitHub Releases updates.
 
 ---
 
@@ -41,9 +41,10 @@
 - **In-App Web Activity Viewer** — Opens Moodle quizzes, LTI external tools, and authenticated web activities directly inside Mellow using your synced Moodle web session cookies, with a quick **Close** control on every opened item.
 - **File Downloads & Local Cache** — Downloads course resources with a live progress overlay and caches files locally per module.
 
-### Grades & Global Search
+### Grades, Search & Automatic Updates
 - **Grades Breakdown** — Interactive per-course filter cards paired with a full grade table showing assessment names, grades, percentages, weights, and instructor feedback.
 - **Offline Persistence (`SwiftData`)** — Courses, sections, modules, assignments, calendar events, and grades are cached per account so materials remain browsable offline.
+- **Built-In GitHub Releases Updater** — Checks GitHub Releases automatically, downloads new `.dmg` updates in the background, verifies signatures, and offers **Restart to Update** from the menu bar, toolbar, or **Settings → Updates**.
 - **Quick Search & Shortcuts** — Instant filtering across courses, materials, grades, and deadlines:
   - `⌘R` — Refresh courses, deadlines, and grades
   - `⌘K` — Quick search
@@ -54,9 +55,9 @@
 
 ## Installation (`.dmg`)
 
-1. Download [`dist/Mellow-1.0.1.dmg`](dist/Mellow-1.0.1.dmg) (or grab it from the repository's **Releases** page).
-2. Double-click `Mellow-1.0.1.dmg` to mount the disk image.
-3. Drag **Mellow.app** onto the **Applications** shortcut inside the installer window.
+1. Download [`dist/Mellow-1.0.2.dmg`](dist/Mellow-1.0.2.dmg) (or grab it from the repository's **Releases** page).
+2. Double-click `Mellow-1.0.2.dmg` to mount the disk image.
+3. Drag **Mellow.app** onto the **Applications** shortcut inside the installer window (if updating, click **Replace** when prompted).
 4. Open **Mellow** from **Applications** or **Spotlight**.
 
 > **Note:** If macOS Gatekeeper warns about an unidentified/development-signed app on another Mac, right-click **Mellow.app** → **Open** (or allow it in **System Settings → Privacy & Security**).
@@ -73,7 +74,7 @@
 Open `Mellow.xcodeproj` in Xcode and run the `Mellow` scheme (`⌘R`).
 
 ### Build the `.dmg` Installer Locally
-Run the DMG packaging script from the repository root to compile a Release build and generate `dist/Mellow-1.0.1.dmg` with the drag-to-Applications layout:
+Run the DMG packaging script from the repository root to compile a Release build and generate `dist/Mellow-1.0.2.dmg`:
 
 ```bash
 ./scripts/build-dmg.sh
@@ -92,22 +93,25 @@ xcodebuild test -project Mellow.xcodeproj -scheme Mellow -destination 'platform=
 
 ```text
 Mellow/
+├── .github/workflows/       # CI syntax/DMG verification & automated GitHub Release workflow
 ├── Mellow/
 │   ├── App/                 # App entry point, commands, root split view, settings
 │   ├── Core/
 │   │   ├── Auth/            # Keychain store, QR scanner/parser, SSO & auth manager
 │   │   ├── Networking/      # Moodle REST & web session clients, downloader, link parser
-│   │   └── Persistence/     # SwiftData models & SyncEngine
+│   │   ├── Persistence/     # SwiftData models & SyncEngine
+│   │   └── Updates/         # Native GitHub Releases updater & self-installer
 │   ├── Features/
 │   │   ├── CourseDetail/    # Course split view, PDFKit preview, YouTube & web viewers
 │   │   ├── Dashboard/       # Overview & upcoming deadlines
 │   │   ├── Grades/          # Course summary cards & grade table
-│   │   └── Onboarding/      # QR, direct login, and portal web login sheet
+│   │   ├── Onboarding/      # QR, direct login, and portal web login sheet
+│   │   └── Updates/         # Update progress & release notes sheet
 │   ├── Models/DTOs/         # Codable Moodle API response DTOs
 │   └── SharedUI/            # Liquid Glass filters, status pills, download overlay
-├── MellowTests/             # QR parser & Moodle decoder unit tests
+├── MellowTests/             # Updater, QR parser, & Moodle decoder unit tests
 ├── scripts/build-dmg.sh     # Automated Release build & macOS .dmg installer builder
 ├── scripts/build-pkg.sh     # Automated Release build & macOS .pkg installer builder
 ├── docs/app-icon.png        # Rendered application icon
-└── dist/Mellow-1.0.1.dmg    # Ready-to-install macOS .dmg disk image
+└── dist/Mellow-1.0.2.dmg    # Ready-to-install macOS .dmg disk image
 ```

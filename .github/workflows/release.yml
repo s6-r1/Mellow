@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and DMG asset
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          DMG_PATH="dist/Mellow-${VERSION}.dmg"
+
+          if [ ! -f "$DMG_PATH" ]; then
+            echo "Error: Expected DMG installer at $DMG_PATH" >&2
+            ls -la dist || true
+            exit 1
+          fi
+
+          hdiutil verify "$DMG_PATH"
+          SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dmg_path=$DMG_PATH" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          DMG_PATH="${{ steps.meta.outputs.dmg_path }}"
+          SHA256="${{ steps.meta.outputs.sha256 }}"
+
+          NOTES_FILE="$(mktemp)"
+          printf '## Mellow %s\n\nNative macOS Moodle client built with SwiftUI & Liquid Glass.\n\n### Installer\n- **DMG:** `%s` (drag **Mellow.app** to **Applications**)\n- **SHA-256:** `%s`\n' \
+            "$VERSION" "$(basename "$DMG_PATH")" "$SHA256" > "$NOTES_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG_PATH" --clobber
+            gh release edit "$TAG" --title "Mellow $TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" "$DMG_PATH" \
+              --title "Mellow $TAG" \
+              --notes-file "$NOTES_FILE" \
+              --generate-notes
+          fi

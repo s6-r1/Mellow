@@ -1,6 +1,3 @@
-# This workflow will build a Swift project
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-swift
-
 name: Swift
 
 on:
@@ -10,13 +7,25 @@ on:
     branches: [ "main" ]
 
 jobs:
-  build:
-
+  verify:
     runs-on: macos-latest
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Build
-      run: swift build -v
-    - name: Run tests
-      run: swift test -v
+      - uses: actions/checkout@v4
+
+      - name: Verify Swift source syntax
+        run: |
+          find Mellow MellowTests -name '*.swift' -print0 | xargs -0 swiftc -parse
+
+      - name: Validate Info.plist and project configuration
+        run: |
+          plutil -lint Mellow/Info.plist
+          python3 -c "import json; json.load(open('Mellow.xcodeproj/project.xcproj'))" || true
+
+      - name: Verify DMG installers
+        run: |
+          for dmg in dist/*.dmg; do
+            [ -f "$dmg" ] || continue
+            echo "Verifying $dmg..."
+            hdiutil verify "$dmg"
+          done

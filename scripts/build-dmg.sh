@@ -22,9 +22,7 @@ DERIVED_DATA_DIR="$WORK_DIR/DerivedData"
 STAGING_DIR="$WORK_DIR/staging"
 BG_DIR="$STAGING_DIR/.background"
 GEN_SWIFT="$WORK_DIR/generate_bg.swift"
-BG_1X="$WORK_DIR/bg_1x.png"
-BG_2X="$WORK_DIR/bg_2x.png"
-BG_TIFF="$BG_DIR/background.tiff"
+BG_PNG="$BG_DIR/background.png"
 RW_DMG="$WORK_DIR/Mellow-rw.dmg"
 
 echo "==> Building $SCHEME ($CONFIGURATION)..."
@@ -51,199 +49,107 @@ mkdir -p "$DIST_DIR"
 FINAL_DMG="$DIST_DIR/Mellow-$VERSION.dmg"
 rm -f "$FINAL_DMG"
 
-echo "==> Generating Retina DMG background for Mellow $VERSION ($BUILD_NUMBER)..."
+echo "==> Generating DMG arrow background (640x360) for Mellow $VERSION ($BUILD_NUMBER)..."
 cat > "$GEN_SWIFT" <<'SWIFT'
 import AppKit
 import CoreGraphics
 import Foundation
 
-guard CommandLine.arguments.count == 4 else {
-    fputs("Usage: generate_bg <version> <out_1x_png> <out_2x_png>\n", stderr)
+guard CommandLine.arguments.count == 2 else {
+    fputs("Usage: generate_bg <out_png>\n", stderr)
     exit(1)
 }
 
-let version = CommandLine.arguments[1]
-let out1xPath = CommandLine.arguments[2]
-let out2xPath = CommandLine.arguments[3]
+let outPath = CommandLine.arguments[1]
+let width = 640
+let height = 360
 
-let width: CGFloat = 660
-let height: CGFloat = 400
+guard let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil,
+    pixelsWide: width,
+    pixelsHigh: height,
+    bitsPerSample: 8,
+    samplesPerPixel: 4,
+    hasAlpha: true,
+    isPlanar: false,
+    colorSpaceName: .deviceRGB,
+    bytesPerRow: 0,
+    bitsPerPixel: 0
+) else {
+    fputs("Failed to allocate bitmap\n", stderr)
+    exit(1)
+}
+rep.size = NSSize(width: width, height: height)
 
-func renderBackground(scale: CGFloat, to path: String) throws {
-    let pixelWidth = Int(width * scale)
-    let pixelHeight = Int(height * scale)
-
-    guard let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: pixelWidth,
-        pixelsHigh: pixelHeight,
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-    ) else {
-        throw NSError(domain: "DMGBG", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate bitmap"])
-    }
-    rep.size = NSSize(width: width, height: height)
-
-    guard let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
-        throw NSError(domain: "DMGBG", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to create context"])
-    }
-
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = nsCtx
-    let ctx = nsCtx.cgContext
-    ctx.scaleBy(x: scale, y: scale)
-
-    // Flip to top-down coordinates matching Finder icon placement (width x height)
-    ctx.translateBy(x: 0, y: height)
-    ctx.scaleBy(x: 1, y: -1)
-
-    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-    let cs = CGColorSpaceCreateDeviceRGB()
-
-    // Base soft gradient background
-    let bgColors = [
-        NSColor(calibratedRed: 0.968, green: 0.972, blue: 0.992, alpha: 1.0).cgColor,
-        NSColor(calibratedRed: 0.945, green: 0.953, blue: 0.988, alpha: 1.0).cgColor
-    ] as CFArray
-    if let bgGradient = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0, 1]) {
-        ctx.drawLinearGradient(bgGradient, start: CGPoint(x: 0, y: 0), end: CGPoint(x: width, y: height), options: [])
-    }
-
-    // Subtle Mellow brand ambient glow (purple top-left, blue bottom-right)
-    let purpleGlow = [
-        NSColor(calibratedRed: 0.58, green: 0.13, blue: 0.57, alpha: 0.11).cgColor,
-        NSColor(calibratedRed: 0.58, green: 0.13, blue: 0.57, alpha: 0.0).cgColor
-    ] as CFArray
-    if let g1 = CGGradient(colorsSpace: cs, colors: purpleGlow, locations: [0, 1]) {
-        ctx.drawRadialGradient(g1, startCenter: CGPoint(x: 90, y: 40), startRadius: 0, endCenter: CGPoint(x: 90, y: 40), endRadius: 280, options: [])
-    }
-
-    let blueGlow = [
-        NSColor(calibratedRed: 0.02, green: 0.20, blue: 1.0, alpha: 0.10).cgColor,
-        NSColor(calibratedRed: 0.02, green: 0.20, blue: 1.0, alpha: 0.0).cgColor
-    ] as CFArray
-    if let g2 = CGGradient(colorsSpace: cs, colors: blueGlow, locations: [0, 1]) {
-        ctx.drawRadialGradient(g2, startCenter: CGPoint(x: 570, y: 360), startRadius: 0, endCenter: CGPoint(x: 570, y: 360), endRadius: 300, options: [])
-    }
-
-    // Soft glass card behind the icon drop zone
-    let cardRect = CGRect(x: 54, y: 88, width: 552, height: 224)
-    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: 24, cornerHeight: 24, transform: nil)
-    ctx.saveGState()
-    ctx.setFillColor(NSColor.white.withAlphaComponent(0.72).cgColor)
-    ctx.addPath(cardPath)
-    ctx.fillPath()
-    ctx.setStrokeColor(NSColor(calibratedRed: 0.35, green: 0.36, blue: 0.55, alpha: 0.12).cgColor)
-    ctx.setLineWidth(1.0)
-    ctx.addPath(cardPath)
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    // Subtle dashed target frame around Applications icon area (x=480, y=190)
-    let targetRect = CGRect(x: 416, y: 118, width: 128, height: 128)
-    let targetPath = CGPath(roundedRect: targetRect, cornerWidth: 22, cornerHeight: 22, transform: nil)
-    ctx.saveGState()
-    ctx.setStrokeColor(NSColor(calibratedRed: 0.22, green: 0.26, blue: 0.72, alpha: 0.18).cgColor)
-    ctx.setLineWidth(1.5)
-    ctx.setLineDash(phase: 0, lengths: [5, 5])
-    ctx.addPath(targetPath)
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    // Prominent gradient arrow from Mellow (left) -> Applications (right)
-    let arrowStartX: CGFloat = 272
-    let arrowEndX: CGFloat = 388
-    let arrowY: CGFloat = 186
-    let shaftHalf: CGFloat = 7.5
-    let headLength: CGFloat = 28
-    let headHalf: CGFloat = 22
-    let shaftEndX = arrowEndX - headLength
-
-    let arrowPath = CGMutablePath()
-    arrowPath.move(to: CGPoint(x: arrowStartX, y: arrowY - shaftHalf))
-    arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY - shaftHalf))
-    arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY - headHalf))
-    arrowPath.addLine(to: CGPoint(x: arrowEndX, y: arrowY))
-    arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY + headHalf))
-    arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY + shaftHalf))
-    arrowPath.addLine(to: CGPoint(x: arrowStartX, y: arrowY + shaftHalf))
-    arrowPath.closeSubpath()
-
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor(calibratedRed: 0.25, green: 0.18, blue: 0.65, alpha: 0.24).cgColor)
-    ctx.beginPath()
-    ctx.addPath(arrowPath)
-    ctx.clip()
-
-    let arrowColors = [
-        NSColor(calibratedRed: 0.56, green: 0.14, blue: 0.62, alpha: 1.0).cgColor,
-        NSColor(calibratedRed: 0.08, green: 0.26, blue: 0.96, alpha: 1.0).cgColor
-    ] as CFArray
-    if let arrowGrad = CGGradient(colorsSpace: cs, colors: arrowColors, locations: [0, 1]) {
-        ctx.drawLinearGradient(
-            arrowGrad,
-            start: CGPoint(x: arrowStartX, y: arrowY),
-            end: CGPoint(x: arrowEndX, y: arrowY),
-            options: []
-        )
-    }
-    ctx.restoreGState()
-
-    // Draw top & bottom typography in standard AppKit unflipped coordinates via text matrix or flip back
-    ctx.saveGState()
-    // Unflip for NSString drawing
-    ctx.translateBy(x: 0, y: height)
-    ctx.scaleBy(x: 1, y: -1)
-
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.alignment = .center
-
-    let titleAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 21, weight: .bold),
-        .foregroundColor: NSColor(calibratedRed: 0.11, green: 0.12, blue: 0.18, alpha: 1.0),
-        .paragraphStyle: paragraph
-    ]
-    let title = "Install Mellow" as NSString
-    title.draw(in: CGRect(x: 0, y: height - 56, width: width, height: 28), withAttributes: titleAttrs)
-
-    let subtitleAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
-        .foregroundColor: NSColor(calibratedRed: 0.36, green: 0.38, blue: 0.48, alpha: 1.0),
-        .paragraphStyle: paragraph
-    ]
-    let subtitle = "Version \(version) • Native macOS Moodle Client" as NSString
-    subtitle.draw(in: CGRect(x: 0, y: height - 78, width: width, height: 20), withAttributes: subtitleAttrs)
-
-    let instructionAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 13.5, weight: .medium),
-        .foregroundColor: NSColor(calibratedRed: 0.24, green: 0.26, blue: 0.36, alpha: 1.0),
-        .paragraphStyle: paragraph
-    ]
-    let instruction = "Drag Mellow to the Applications folder to install" as NSString
-    instruction.draw(in: CGRect(x: 0, y: 42, width: width, height: 24), withAttributes: instructionAttrs)
-
-    ctx.restoreGState()
-    NSGraphicsContext.restoreGraphicsState()
-
-    guard let pngData = rep.representation(using: .png, properties: [:]) else {
-        throw NSError(domain: "DMGBG", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
-    }
-    try pngData.write(to: URL(fileURLWithPath: path))
+guard let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+    fputs("Failed to create graphics context\n", stderr)
+    exit(1)
 }
 
-try renderBackground(scale: 1.0, to: out1xPath)
-try renderBackground(scale: 2.0, to: out2xPath)
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = nsCtx
+let ctx = nsCtx.cgContext
+ctx.setAllowsAntialiasing(true)
+ctx.setShouldAntialias(true)
+
+// Flip to top-down coordinates matching Finder icon placement (640x360)
+ctx.translateBy(x: 0, y: CGFloat(height))
+ctx.scaleBy(x: 1, y: -1)
+
+// Clean white background
+ctx.setFillColor(NSColor.white.cgColor)
+ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+// Arrow only, centered horizontally between Mellow (x=175) and Applications (x=465) at y=165
+let arrowStartX: CGFloat = 268
+let arrowEndX: CGFloat = 372
+let arrowY: CGFloat = 165
+let shaftHalf: CGFloat = 7
+let headLength: CGFloat = 26
+let headHalf: CGFloat = 20
+let shaftEndX = arrowEndX - headLength
+
+let arrowPath = CGMutablePath()
+arrowPath.move(to: CGPoint(x: arrowStartX, y: arrowY - shaftHalf))
+arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY - shaftHalf))
+arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY - headHalf))
+arrowPath.addLine(to: CGPoint(x: arrowEndX, y: arrowY))
+arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY + headHalf))
+arrowPath.addLine(to: CGPoint(x: shaftEndX, y: arrowY + shaftHalf))
+arrowPath.addLine(to: CGPoint(x: arrowStartX, y: arrowY + shaftHalf))
+arrowPath.closeSubpath()
+
+ctx.saveGState()
+ctx.beginPath()
+ctx.addPath(arrowPath)
+ctx.clip()
+
+let cs = CGColorSpaceCreateDeviceRGB()
+let arrowColors = [
+    NSColor(calibratedRed: 0.56, green: 0.14, blue: 0.62, alpha: 1.0).cgColor,
+    NSColor(calibratedRed: 0.08, green: 0.26, blue: 0.96, alpha: 1.0).cgColor
+] as CFArray
+if let arrowGrad = CGGradient(colorsSpace: cs, colors: arrowColors, locations: [0, 1]) {
+    ctx.drawLinearGradient(
+        arrowGrad,
+        start: CGPoint(x: arrowStartX, y: arrowY),
+        end: CGPoint(x: arrowEndX, y: arrowY),
+        options: []
+    )
+}
+ctx.restoreGState()
+
+NSGraphicsContext.restoreGraphicsState()
+
+guard let pngData = rep.representation(using: .png, properties: [:]) else {
+    fputs("Failed to encode PNG\n", stderr)
+    exit(1)
+}
+try pngData.write(to: URL(fileURLWithPath: outPath))
 SWIFT
 
-swift "$GEN_SWIFT" "$VERSION" "$BG_1X" "$BG_2X"
-
 mkdir -p "$STAGING_DIR" "$BG_DIR"
-tiffutil -cathidpicheck "$BG_1X" "$BG_2X" -out "$BG_TIFF"
+swift "$GEN_SWIFT" "$BG_PNG"
 
 echo "==> Staging Mellow.app and Applications symlink..."
 ditto "$BUILT_APP" "$STAGING_DIR/$APP_NAME"
@@ -281,24 +187,38 @@ if [[ -d "$MOUNT_DIR/.background" ]]; then
   xcrun SetFile -a V "$MOUNT_DIR/.background" || true
 fi
 
+MOUNT_URL="$(python3 -c 'import urllib.parse, sys; print("file://" + urllib.parse.quote(sys.argv[1]) + "/")' "$MOUNT_DIR")"
 sleep 1
 
 osascript <<EOF
 tell application "Finder"
-  tell disk "$VOL_NAME"
+  set targetDisk to missing value
+  repeat with d in (get every disk)
+    try
+      if (URL of d) is "$MOUNT_URL" then
+        set targetDisk to d
+        exit repeat
+      end if
+    end try
+  end repeat
+  if targetDisk is missing value then
+    set targetDisk to disk "$VOL_NAME"
+  end if
+
+  tell targetDisk
     open
     set current view of container window to icon view
     set toolbar visible of container window to false
     set statusbar visible of container window to false
     set pathbar visible of container window to false
-    set the bounds of container window to {180, 120, 840, 548}
+    set the bounds of container window to {180, 120, 820, 508}
     set viewOptions to the icon view options of container window
     set arrangement of viewOptions to not arranged
     set icon size of viewOptions to 112
     set text size of viewOptions to 13
-    set background picture of viewOptions to file ".background:background.tiff"
-    set position of item "$APP_NAME" of container window to {180, 186}
-    set position of item "Applications" of container window to {480, 186}
+    set background picture of viewOptions to file ".background:background.png"
+    set position of item "$APP_NAME" of container window to {175, 165}
+    set position of item "Applications" of container window to {465, 165}
     close
     open
     update without registering applications

@@ -19,6 +19,7 @@ struct MellowApp: App {
     @State private var appState = AppState()
     @State private var authManager = AuthManager()
     @State private var syncEngine = SyncEngine()
+    @State private var appUpdater = AppUpdater()
 
     private let sharedContainer: ModelContainer = {
         do {
@@ -33,12 +34,17 @@ struct MellowApp: App {
             RootView(
                 appState: appState,
                 authManager: authManager,
-                syncEngine: syncEngine
+                syncEngine: syncEngine,
+                appUpdater: appUpdater
             )
             .modelContainer(sharedContainer)
         }
         .commands {
-            MellowCommands(appState: appState, authManager: authManager) {
+            MellowCommands(
+                appState: appState,
+                authManager: authManager,
+                appUpdater: appUpdater
+            ) {
                 Task {
                     await syncEngine.refreshAll(
                         for: authManager.activeAccount,
@@ -49,8 +55,12 @@ struct MellowApp: App {
         }
 
         Settings {
-            SettingsView(authManager: authManager, appState: appState)
-                .modelContainer(sharedContainer)
+            SettingsView(
+                authManager: authManager,
+                appState: appState,
+                appUpdater: appUpdater
+            )
+            .modelContainer(sharedContainer)
         }
     }
 }

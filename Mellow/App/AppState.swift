@@ -15,6 +15,7 @@ final class AppState {
     var searchText: String = ""
     var isSearchPresented: Bool = false
     var isOnboardingSheetPresented: Bool = false
+    var isUpdateSheetPresented: Bool = false
 
     func triggerQuickSearch() {
         isSearchPresented = true
@@ -22,5 +23,9 @@ final class AppState {
 
     func presentAddAccount() {
         isOnboardingSheetPresented = true
+    }
+
+    func presentUpdates() {
+        isUpdateSheetPresented = true
     }
 }

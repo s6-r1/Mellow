@@ -337,6 +337,7 @@ final class AuthManager {
     }
 
     private func loadPersistedAccounts() {
+        migrateLegacySandboxAccountsIfNeeded()
         if let data = userDefaults.data(forKey: Self.accountsStorageKey),
            let decoded = try? JSONDecoder().decode([MoodleAccount].self, from: data) {
             accounts = decoded
@@ -346,6 +347,26 @@ final class AuthManager {
             activeAccountID = storedActive
         } else {
             activeAccountID = accounts.first?.id
+        }
+    }
+
+    private func migrateLegacySandboxAccountsIfNeeded() {
+        guard userDefaults === UserDefaults.standard,
+              userDefaults.data(forKey: Self.accountsStorageKey) == nil else {
+            return
+        }
+
+        let legacyPlistURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Containers/sa.Mellow/Data/Library/Preferences/sa.Mellow.plist")
+        guard let plistData = try? Data(contentsOf: legacyPlistURL),
+              let dict = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let accountsData = dict[Self.accountsStorageKey] as? Data else {
+            return
+        }
+
+        userDefaults.set(accountsData, forKey: Self.accountsStorageKey)
+        if let activeID = dict[Self.activeAccountStorageKey] as? String {
+            userDefaults.set(activeID, forKey: Self.activeAccountStorageKey)
         }
     }
 

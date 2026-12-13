@@ -7,6 +7,7 @@ struct RootView: View {
     var appState: AppState
     var authManager: AuthManager
     var syncEngine: SyncEngine
+    var appUpdater: AppUpdater = AppUpdater()
 
     @Query(sort: \CachedCourse.fullName) private var allCourses: [CachedCourse]
     @Query(sort: \CachedAssignment.dueDate) private var allAssignments: [CachedAssignment]
@@ -45,6 +46,12 @@ struct RootView: View {
         }
         .sheet(isPresented: $bindableAppState.isOnboardingSheetPresented) {
             OnboardingView(authManager: authManager, canDismiss: true)
+        }
+        .sheet(isPresented: $bindableAppState.isUpdateSheetPresented) {
+            UpdateSheetView(updater: appUpdater)
+        }
+        .task {
+            await appUpdater.checkOnLaunchIfNeeded()
         }
         .task(id: authManager.activeAccountID) {
             if let account = authManager.activeAccount {
@@ -96,6 +103,28 @@ struct RootView: View {
                         appState.presentAddAccount()
                     }
                     .tint(.accentColor)
+                }
+            }
+
+            if let readyVersion = appUpdater.readyToInstallVersion {
+                ToolbarItem(placement: .status) {
+                    Button {
+                        appState.presentUpdates()
+                    } label: {
+                        Label("Restart to Update (\(readyVersion))", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                    }
+                    .tint(.accentColor)
+                    .help(AppUpdater.restartTitle(forVersion: readyVersion))
+                }
+            } else if case .available(let release) = appUpdater.state {
+                ToolbarItem(placement: .status) {
+                    Button {
+                        appState.presentUpdates()
+                    } label: {
+                        Label("Update \(release.displayVersion)", systemImage: "arrow.down.circle.fill")
+                    }
+                    .tint(.accentColor)
+                    .help("Mellow \(release.displayVersion) is available")
                 }
             }
 

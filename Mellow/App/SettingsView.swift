@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     var authManager: AuthManager
     var appState: AppState
+    var appUpdater: AppUpdater = AppUpdater()
 
     var body: some View {
         TabView {
@@ -11,12 +12,17 @@ struct SettingsView: View {
                     Label("Accounts & Sites", systemImage: "person.2.circle")
                 }
 
+            updatesTab
+                .tabItem {
+                    Label("Updates", systemImage: "arrow.down.circle")
+                }
+
             generalTab
                 .tabItem {
                     Label("General", systemImage: "gearshape")
                 }
         }
-        .frame(width: 520, height: 340)
+        .frame(width: 540, height: 370)
     }
 
     private var accountsTab: some View {
@@ -88,6 +94,139 @@ struct SettingsView: View {
         .padding(20)
     }
 
+    private var updatesTab: some View {
+        @Bindable var bindableUpdater = appUpdater
+
+        return Form {
+            Section("Software Update") {
+                LabeledContent("Installed Version", value: "\(appUpdater.currentVersionString) (\(appUpdater.currentBuildString))")
+                LabeledContent("Update Source", value: "GitHub Releases (\(AppUpdater.owner)/\(AppUpdater.repo))")
+                if let lastCheckedAt = appUpdater.lastCheckedAt {
+                    LabeledContent(
+                        "Last Checked",
+                        value: lastCheckedAt.formatted(date: .abbreviated, time: .shortened)
+                    )
+                }
+
+                Toggle("Automatically check for updates", isOn: $bindableUpdater.automaticallyChecksForUpdates)
+                Toggle("Automatically download updates in background", isOn: $bindableUpdater.automaticallyDownloadsUpdates)
+            }
+
+            Section("Status") {
+                updateStatusRow
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    @ViewBuilder
+    private var updateStatusRow: some View {
+        switch appUpdater.state {
+        case .idle, .upToDate:
+            HStack {
+                Label("Mellow is up to date.", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Spacer()
+                Button("Check Now") {
+                    Task {
+                        await appUpdater.checkForUpdates(userInitiated: true)
+                    }
+                }
+                .buttonStyle(.glass)
+            }
+
+        case .checking:
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Checking GitHub Releases…")
+                    .foregroundStyle(.secondary)
+            }
+
+        case .available(let release):
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mellow \(release.displayVersion) is available")
+                        .font(.body.weight(.semibold))
+                    Text(release.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Details…") {
+                    appState.presentUpdates()
+                }
+                .buttonStyle(.glass)
+                Button("Download") {
+                    Task {
+                        await appUpdater.downloadUpdate(release)
+                    }
+                }
+                .buttonStyle(.glassProminent)
+            }
+
+        case .downloading(let release, let progress, _, _):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Downloading Mellow \(release.displayVersion)…")
+                    Spacer()
+                    Button("Cancel") {
+                        appUpdater.cancelDownload()
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                }
+                ProgressView(value: progress)
+            }
+
+        case .readyToInstall(let release, _):
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mellow \(release.displayVersion) ready to install")
+                        .font(.body.weight(.semibold))
+                    Text("Verified release disk image downloaded.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(AppUpdater.restartTitle(forVersion: release.displayVersion)) {
+                    Task {
+                        await appUpdater.installReadyUpdate()
+                    }
+                }
+                .buttonStyle(.glassProminent)
+            }
+
+        case .installing(let release):
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Installing Mellow \(release.displayVersion) and relaunching…")
+                    .foregroundStyle(.secondary)
+            }
+
+        case .failed(let message):
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Update check failed", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Button("Retry") {
+                    Task {
+                        await appUpdater.checkForUpdates(userInitiated: true)
+                    }
+                }
+                .buttonStyle(.glass)
+            }
+        }
+    }
+
     private var generalTab: some View {
         Form {
             Section("Keyboard Shortcuts") {
@@ -98,7 +237,7 @@ struct SettingsView: View {
             }
 
             Section("Storage & Security") {
-                LabeledContent("Offline Cache", value: "SwiftData (Per-Account Scoped)")
+                LabeledContent("Offline Cache", value: "SwiftData")
                 LabeledContent("Token Storage", value: "macOS Keychain (Per-Account)")
             }
         }
@@ -114,7 +253,8 @@ struct SettingsView: View {
             PreviewFixtures.primaryAccount,
             PreviewFixtures.secondaryAccount
         ]),
-        appState: AppState()
+        appState: AppState(),
+        appUpdater: AppUpdater()
     )
 }
 #endif

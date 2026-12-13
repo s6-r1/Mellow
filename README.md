@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="dist/Mellow-1.0.pkg">Download Installer (.pkg)</a> ·
+  <a href="dist/Mellow-1.0.1.dmg">Download Installer (v1.0.1 .dmg)</a> ·
   <a href="#features--functions">Features</a> ·
-  <a href="#installation-pkg">Installation</a> ·
+  <a href="#installation-dmg">Installation</a> ·
   <a href="#building-from-source">Build from Source</a>
 </p>
 
@@ -52,13 +52,14 @@
 
 ---
 
-## Installation (`.pkg`)
+## Installation (`.dmg`)
 
-1. Download the macOS installer package from [`dist/Mellow-1.0.pkg`](dist/Mellow-1.0.pkg) (or from the repository's **Releases** page).
-2. Double-click `Mellow-1.0.pkg` and follow the macOS Installer steps to install **Mellow.app** into `/Applications`.
-3. Open **Mellow** from **Applications** or **Spotlight**.
+1. Download [`dist/Mellow-1.0.1.dmg`](dist/Mellow-1.0.1.dmg) (or grab it from the repository's **Releases** page).
+2. Double-click `Mellow-1.0.1.dmg` to mount the disk image.
+3. Drag **Mellow.app** onto the **Applications** shortcut inside the installer window.
+4. Open **Mellow** from **Applications** or **Spotlight**.
 
-> **Note:** If macOS Gatekeeper warns about an unidentified/development-signed package on another Mac, right-click `Mellow-1.0.pkg` → **Open** (or allow it in **System Settings → Privacy & Security**).
+> **Note:** If macOS Gatekeeper warns about an unidentified/development-signed app on another Mac, right-click **Mellow.app** → **Open** (or allow it in **System Settings → Privacy & Security**).
 
 ---
 
@@ -71,12 +72,14 @@
 ### Run in Xcode
 Open `Mellow.xcodeproj` in Xcode and run the `Mellow` scheme (`⌘R`).
 
-### Build the `.pkg` Installer Locally
-Run the packaging script from the repository root to compile a Release build and generate `dist/Mellow-1.0.pkg`:
+### Build the `.dmg` Installer Locally
+Run the DMG packaging script from the repository root to compile a Release build and generate `dist/Mellow-1.0.1.dmg` with the drag-to-Applications layout:
 
 ```bash
-./scripts/build-pkg.sh
+./scripts/build-dmg.sh
 ```
+
+*(A `.pkg` builder is also available at `scripts/build-pkg.sh`.)*
 
 ### Run Unit Tests
 ```bash
@@ -103,7 +106,8 @@ Mellow/
 │   ├── Models/DTOs/         # Codable Moodle API response DTOs
 │   └── SharedUI/            # Liquid Glass filters, status pills, download overlay
 ├── MellowTests/             # QR parser & Moodle decoder unit tests
+├── scripts/build-dmg.sh     # Automated Release build & macOS .dmg installer builder
 ├── scripts/build-pkg.sh     # Automated Release build & macOS .pkg installer builder
 ├── docs/app-icon.png        # Rendered application icon
-└── dist/Mellow-1.0.pkg      # Ready-to-install macOS .pkg setup
+└── dist/Mellow-1.0.1.dmg    # Ready-to-install macOS .dmg disk image
 ```

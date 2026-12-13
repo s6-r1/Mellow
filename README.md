@@ -5,7 +5,7 @@
 <h1 align="center">Mellow</h1>
 
 <p align="center">
-  <strong>A native macOS Moodle client built with Swift 6, SwiftUI, and Liquid Glass.</strong>
+  <strong>A native macOS Moodle client built with Swift</strong>
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 
 ## Overview
 
-**Mellow** (`sa.Mellow`) is a fast, native macOS desktop client for Moodle built entirely with Apple frameworks (**SwiftUI**, **SwiftData**, **WebKit**, **PDFKit**, **Vision**, and **Security**), with zero third-party dependencies. It brings your university courses, lecture PDFs, embedded videos, deadlines, quizzes, and grades into a unified macOS workspace with offline caching and multi-account support.
+**Mellow** is a fast, native macOS desktop client for Moodle built entirely with Apple frameworks (**SwiftUI**, **SwiftData**, **WebKit**, **PDFKit**, **Vision**, and **Security**), with zero third-party dependencies. It brings your courses, Material PDFs, embedded videos, deadlines, quizzes, and grades into a unified macOS workspace with offline caching and multi-account support.
 
 ---
 

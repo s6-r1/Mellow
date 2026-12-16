@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="dist/Mellow-1.0.3.dmg">Download Installer (v1.0.3 .dmg)</a> ·
+  <a href="dist/Mellow-1.0.3.dmg">Download Installer</a> ·
   <a href="#features--functions">Features</a> ·
   <a href="#installation-dmg">Installation</a> ·
   <a href="#building-from-source">Build from Source</a>

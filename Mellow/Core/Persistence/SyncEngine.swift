@@ -57,6 +57,11 @@ final class SyncEngine {
                     sesskey: credentials.sesskey,
                     userID: account.userID
                 )
+                let updatedCredentials = credentials.withUpdatedWebSession(
+                    cookies: payload.refreshedCookies,
+                    sesskey: payload.resolvedSesskey
+                )
+                try? await keychain.saveCredentials(updatedCredentials, for: account.id)
                 reconcileCourses(
                     payload.courses,
                     contentsByCourseID: payload.sectionsByCourseID,

@@ -45,7 +45,18 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $bindableAppState.isOnboardingSheetPresented) {
-            OnboardingView(authManager: authManager, canDismiss: true)
+            OnboardingView(
+                authManager: authManager,
+                canDismiss: true,
+                initialAccount: appState.onboardingInitialAccount
+            )
+        }
+        .sheet(item: $bindableAppState.reconnectPortalTarget) { target in
+            PortalWebLoginSheet(
+                initialURL: target.url,
+                authManager: authManager,
+                reconnectAccount: target.account
+            )
         }
         .sheet(isPresented: $bindableAppState.isUpdateSheetPresented) {
             UpdateSheetView(updater: appUpdater)
@@ -53,7 +64,7 @@ struct RootView: View {
         .task {
             await appUpdater.checkOnLaunchIfNeeded()
         }
-        .task(id: authManager.activeAccountID) {
+        .task(id: "\(authManager.activeAccountID ?? "")::\(authManager.sessionVersion)") {
             if let account = authManager.activeAccount {
                 await syncEngine.refreshAll(for: account, modelContext: modelContext) { syncedAt in
                     authManager.markAccountSynced(accountID: account.id, date: syncedAt)
@@ -90,7 +101,7 @@ struct RootView: View {
             text: $bindableAppState.searchText,
             isPresented: $bindableAppState.isSearchPresented,
             placement: .toolbar,
-            prompt: "Search courses, resources, grades…"
+            prompt: "Search courses"
         )
         .toolbar {
             ToolbarItem(placement: .status) {
@@ -100,7 +111,7 @@ struct RootView: View {
             if syncEngine.needsReauthentication {
                 ToolbarItem(placement: .status) {
                     Button("Reconnect") {
-                        appState.presentAddAccount()
+                        reconnectActiveAccount()
                     }
                     .tint(.accentColor)
                 }
@@ -204,7 +215,7 @@ struct RootView: View {
                     }
                 },
                 onReconnect: {
-                    appState.presentAddAccount()
+                    reconnectActiveAccount()
                 }
             ) { courseID in
                 appState.selectedDestination = .course(courseID)
@@ -290,6 +301,17 @@ struct RootView: View {
             }
         }
         .help("Switch Moodle account or website")
+    }
+
+    private func reconnectActiveAccount() {
+        if let active = authManager.activeAccount {
+            appState.presentReconnect(
+                for: active,
+                fallbackPortalURLString: authManager.lastPortalURLString
+            )
+        } else {
+            appState.presentAddAccount()
+        }
     }
 }
 

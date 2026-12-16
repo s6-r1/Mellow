@@ -70,9 +70,22 @@ struct SettingsView: View {
                             Text("\(account.siteName) • \(account.siteHost)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            if let portalHost = account.portalURL?.host() {
+                                Text("Portal: \(portalHost) • \(account.loginMethod?.displayName ?? "Web Session")")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
 
                         Spacer()
+
+                        Button("Reconnect") {
+                            appState.presentReconnect(
+                                for: account,
+                                fallbackPortalURLString: authManager.lastPortalURLString
+                            )
+                        }
+                        .buttonStyle(.glass)
 
                         if account.id != authManager.activeAccountID {
                             Button("Switch") {
@@ -228,7 +241,9 @@ struct SettingsView: View {
     }
 
     private var generalTab: some View {
-        Form {
+        @Bindable var bindableAuth = authManager
+
+        return Form {
             Section("Keyboard Shortcuts") {
                 LabeledContent("Refresh Courses & Deadlines", value: "⌘R")
                 LabeledContent("Quick Course & Resource Search", value: "⌘K")
@@ -237,8 +252,9 @@ struct SettingsView: View {
             }
 
             Section("Storage & Security") {
+                Toggle("Save portal URL, cookies, and login info in Keychain", isOn: $bindableAuth.rememberLoginInfo)
                 LabeledContent("Offline Cache", value: "SwiftData")
-                LabeledContent("Token Storage", value: "macOS Keychain (Per-Account)")
+                LabeledContent("Credential Storage", value: "macOS Keychain (Per-Account)")
             }
         }
         .formStyle(.grouped)

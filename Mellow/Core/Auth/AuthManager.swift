@@ -12,11 +12,21 @@ enum QRScanOutcome: Sendable, Equatable {
 final class AuthManager {
     private(set) var accounts: [MoodleAccount] = []
     private(set) var activeAccountID: String?
+    private(set) var sessionVersion: Int = 0
 
     var isProcessingAuth = false
     var authErrorMessage: String?
     var lastQRScanOutcome: QRScanOutcome?
     var pendingSiteURLString = ""
+
+    var rememberLoginInfo: Bool {
+        didSet {
+            userDefaults.set(rememberLoginInfo, forKey: Self.rememberLoginInfoStorageKey)
+        }
+    }
+
+    private(set) var lastPortalURLString: String
+    private(set) var lastPreferredTabRawValue: String?
 
     private let apiClient: any MoodleAPIClientProtocol
     private let keychain: any KeychainStoring
@@ -27,6 +37,9 @@ final class AuthManager {
 
     private static let accountsStorageKey = "mellow.savedAccounts.v1"
     private static let activeAccountStorageKey = "mellow.activeAccountID.v1"
+    private static let lastPortalURLStorageKey = "mellow.lastPortalURL.v1"
+    private static let lastPreferredTabStorageKey = "mellow.lastLoginTab.v1"
+    private static let rememberLoginInfoStorageKey = "mellow.rememberLoginInfo.v1"
 
     var activeAccount: MoodleAccount? {
         guard let activeAccountID else { return nil }
@@ -51,7 +64,27 @@ final class AuthManager {
         self.parser = parser
         self.ssoSession = ssoSession
         self.userDefaults = userDefaults
+
+        if userDefaults.object(forKey: Self.rememberLoginInfoStorageKey) != nil {
+            self.rememberLoginInfo = userDefaults.bool(forKey: Self.rememberLoginInfoStorageKey)
+        } else {
+            self.rememberLoginInfo = true
+        }
+        self.lastPortalURLString = userDefaults.string(forKey: Self.lastPortalURLStorageKey) ?? ""
+        self.lastPreferredTabRawValue = userDefaults.string(forKey: Self.lastPreferredTabStorageKey)
+
         loadPersistedAccounts()
+
+        if self.lastPortalURLString.isEmpty {
+            if let existingPortal = accounts.compactMap(\.portalURL).first?.absoluteString {
+                self.lastPortalURLString = existingPortal
+            } else if let existingSite = accounts.first?.siteURL.absoluteString {
+                self.lastPortalURLString = existingSite
+            }
+        }
+        if !self.lastPortalURLString.isEmpty {
+            self.pendingSiteURLString = self.lastPortalURLString
+        }
     }
 
     func switchAccount(to accountID: String) {
@@ -93,6 +126,65 @@ final class AuthManager {
         try await keychain.loadCredentials(for: accountID)
     }
 
+    func rememberLastPortalURL(_ url: URL) {
+        let value = url.absoluteString
+        lastPortalURLString = value
+        pendingSiteURLString = value
+        userDefaults.set(value, forKey: Self.lastPortalURLStorageKey)
+    }
+
+    func rememberSelectedLoginTab(_ rawValue: String) {
+        lastPreferredTabRawValue = rawValue
+        userDefaults.set(rawValue, forKey: Self.lastPreferredTabStorageKey)
+    }
+
+    func savePortalLoginInfo(
+        portalURL: URL,
+        additionalHosts: [String] = [],
+        username: String,
+        password: String,
+        cookies: [CodableHTTPCookie] = []
+    ) async {
+        let hosts = Self.normalizedHosts(from: portalURL, extra: additionalHosts)
+        guard !hosts.isEmpty else { return }
+
+        let existing = await loadSavedPortalLogin(for: hosts)
+        let resolvedUsername = username.isEmpty ? (existing?.username ?? "") : username
+        let resolvedPassword = password.isEmpty ? (existing?.password ?? "") : password
+        let mergedCookies = CodableHTTPCookie.merge(existing: existing?.cookies ?? [], incoming: cookies)
+
+        let record = SavedPortalLogin(
+            portalURL: portalURL,
+            username: resolvedUsername,
+            password: resolvedPassword,
+            cookies: mergedCookies,
+            updatedAt: .now
+        )
+
+        for host in hosts {
+            try? await keychain.savePortalLogin(record, for: host)
+        }
+    }
+
+    func loadSavedPortalLogin(for hosts: [String]) async -> SavedPortalLogin? {
+        for rawHost in hosts {
+            let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !host.isEmpty else { continue }
+            if let record = try? await keychain.loadPortalLogin(for: host) {
+                return record
+            }
+        }
+        return nil
+    }
+
+    func deleteSavedPortalLogin(for hosts: [String]) async {
+        for rawHost in hosts {
+            let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !host.isEmpty else { continue }
+            try? await keychain.deletePortalLogin(for: host)
+        }
+    }
+
     func clearErrors() {
         authErrorMessage = nil
     }
@@ -127,19 +219,41 @@ final class AuthManager {
         }
     }
 
-    func signInDirect(siteURLString: String, username: String, password: String) async {
+    func signInDirect(
+        siteURLString: String,
+        username: String,
+        password: String,
+        saveLoginInfo: Bool? = nil
+    ) async {
         isProcessingAuth = true
         authErrorMessage = nil
         defer { isProcessingAuth = false }
 
+        let shouldSave = saveLoginInfo ?? rememberLoginInfo
+
         do {
             let siteURL = try validateSiteURL(siteURLString)
+            rememberLastPortalURL(siteURL)
             let tokens = try await apiClient.directLogin(
                 siteURL: siteURL,
                 username: username,
                 password: password
             )
-            try await completeLogin(siteURL: siteURL, token: tokens.token, privateToken: tokens.privatetoken)
+            try await completeLogin(
+                siteURL: siteURL,
+                token: tokens.token,
+                privateToken: tokens.privatetoken,
+                loginMethod: .directLogin,
+                loginUsername: shouldSave ? username : nil,
+                loginPassword: shouldSave ? password : nil
+            )
+            if shouldSave {
+                await savePortalLoginInfo(
+                    portalURL: siteURL,
+                    username: username,
+                    password: password
+                )
+            }
         } catch {
             authErrorMessage = error.localizedDescription
         }
@@ -152,32 +266,70 @@ final class AuthManager {
 
         do {
             let siteURL = try validateSiteURL(siteURLString)
+            rememberLastPortalURL(siteURL)
             let tokens = try await ssoSession.authenticate(siteURL: siteURL)
-            try await completeLogin(siteURL: siteURL, token: tokens.token, privateToken: tokens.privatetoken)
+            try await completeLogin(
+                siteURL: siteURL,
+                token: tokens.token,
+                privateToken: tokens.privatetoken,
+                portalURL: siteURL,
+                loginMethod: .universitySSO
+            )
         } catch {
             authErrorMessage = error.localizedDescription
         }
     }
 
-    func signInWithCapturedTokens(siteURL: URL, token: String, privateToken: String?) async throws {
+    func signInWithCapturedTokens(
+        siteURL: URL,
+        token: String,
+        privateToken: String?,
+        portalURL: URL? = nil,
+        portalCookies: [CodableHTTPCookie]? = nil,
+        loginMethod: MoodleLoginMethod = .portalWeb,
+        loginUsername: String? = nil,
+        loginPassword: String? = nil
+    ) async throws {
         isProcessingAuth = true
         authErrorMessage = nil
         defer { isProcessingAuth = false }
 
         do {
-            try await completeLogin(siteURL: siteURL, token: token, privateToken: privateToken)
+            if let portalURL {
+                rememberLastPortalURL(portalURL)
+            }
+            try await completeLogin(
+                siteURL: siteURL,
+                token: token,
+                privateToken: privateToken,
+                portalURL: portalURL,
+                portalCookies: portalCookies,
+                loginMethod: loginMethod,
+                loginUsername: loginUsername,
+                loginPassword: loginPassword
+            )
         } catch {
             authErrorMessage = error.localizedDescription
             throw error
         }
     }
 
-    func signInWithPortalQRPayload(_ rawPayload: String, fallbackSiteURL: URL) async throws {
+    func signInWithPortalQRPayload(
+        _ rawPayload: String,
+        fallbackSiteURL: URL,
+        portalURL: URL? = nil,
+        portalCookies: [CodableHTTPCookie]? = nil,
+        loginUsername: String? = nil,
+        loginPassword: String? = nil
+    ) async throws {
         isProcessingAuth = true
         authErrorMessage = nil
         defer { isProcessingAuth = false }
 
         do {
+            if let portalURL {
+                rememberLastPortalURL(portalURL)
+            }
             let parsed = try parser.parse(rawPayload)
             switch parsed {
             case .autoLogin(let siteURL, let qrLoginKey, let userID):
@@ -186,9 +338,27 @@ final class AuthManager {
                     qrLoginKey: qrLoginKey,
                     userID: userID
                 )
-                try await completeLogin(siteURL: siteURL, token: tokens.token, privateToken: tokens.privatetoken)
+                try await completeLogin(
+                    siteURL: siteURL,
+                    token: tokens.token,
+                    privateToken: tokens.privatetoken,
+                    portalURL: portalURL,
+                    portalCookies: portalCookies,
+                    loginMethod: .portalWeb,
+                    loginUsername: loginUsername,
+                    loginPassword: loginPassword
+                )
             case .directToken(let siteURL, _, let token, let privateToken):
-                try await completeLogin(siteURL: siteURL ?? fallbackSiteURL, token: token, privateToken: privateToken)
+                try await completeLogin(
+                    siteURL: siteURL ?? fallbackSiteURL,
+                    token: token,
+                    privateToken: privateToken,
+                    portalURL: portalURL,
+                    portalCookies: portalCookies,
+                    loginMethod: .portalWeb,
+                    loginUsername: loginUsername,
+                    loginPassword: loginPassword
+                )
             case .siteURLOnly:
                 throw MoodleAPIError.unauthorized
             }
@@ -201,12 +371,16 @@ final class AuthManager {
     func signInWithWebSession(
         siteURL: URL,
         cookies: [CodableHTTPCookie],
+        portalCookies: [CodableHTTPCookie]? = nil,
+        portalURL: URL? = nil,
         sesskey: String?,
         userID: Int,
         username: String,
         fullName: String,
         siteName: String,
-        avatarURL: URL?
+        avatarURL: URL?,
+        loginUsername: String? = nil,
+        loginPassword: String? = nil
     ) async throws {
         isProcessingAuth = true
         authErrorMessage = nil
@@ -217,16 +391,44 @@ final class AuthManager {
             siteHost: resolvedSiteURL.host() ?? "",
             fullName: fullName
         )
+        let accountID = MoodleAccount.makeAccountID(siteURL: resolvedSiteURL, userID: effectiveUserID)
+        let existingCredentials = try? await keychain.loadCredentials(for: accountID)
+        let existingAccount = accounts.first(where: { $0.id == accountID })
+
+        let resolvedPortalURL = portalURL ?? existingAccount?.portalURL ?? existingCredentials?.portalURL
+        if let resolvedPortalURL {
+            rememberLastPortalURL(resolvedPortalURL)
+        }
+
+        let resolvedUsername = nonEmpty(username)
+            ?? nonEmpty(loginUsername)
+            ?? nonEmpty(existingAccount?.username, excluding: "portal-user")
+            ?? nonEmpty(existingCredentials?.loginUsername)
+            ?? "portal-user"
+
+        let savedLoginUser = nonEmpty(loginUsername) ?? existingCredentials?.loginUsername
+        let savedLoginPass = nonEmpty(loginPassword) ?? existingCredentials?.loginPassword
+
+        let mergedPortalCookies = CodableHTTPCookie.merge(
+            existing: existingCredentials?.portalCookies ?? [],
+            incoming: portalCookies ?? cookies
+        )
+        let mergedMoodleCookies = CodableHTTPCookie.merge(
+            existing: existingCredentials?.cookies ?? [],
+            incoming: cookies
+        )
 
         let account = MoodleAccount(
             siteURL: resolvedSiteURL,
             siteName: siteName.isEmpty ? (resolvedSiteURL.host() ?? "Moodle") : siteName,
             userID: effectiveUserID,
-            username: username.isEmpty ? "portal-user" : username,
-            fullName: fullName.isEmpty ? "Moodle Student" : fullName,
-            avatarURL: avatarURL,
+            username: resolvedUsername,
+            fullName: fullName.isEmpty ? (existingAccount?.fullName ?? "Moodle Student") : fullName,
+            avatarURL: avatarURL ?? existingAccount?.avatarURL,
             authKind: .webSession,
-            lastSyncedAt: nil
+            lastSyncedAt: existingAccount?.lastSyncedAt,
+            portalURL: resolvedPortalURL,
+            loginMethod: .portalWeb
         )
 
         let credentials = KeychainCredentials(
@@ -235,8 +437,12 @@ final class AuthManager {
             token: "",
             privateToken: nil,
             userID: effectiveUserID,
-            cookies: cookies,
-            sesskey: sesskey
+            cookies: mergedMoodleCookies,
+            sesskey: sesskey,
+            portalURL: resolvedPortalURL,
+            portalCookies: mergedPortalCookies,
+            loginUsername: savedLoginUser,
+            loginPassword: savedLoginPass
         )
         try await keychain.saveCredentials(credentials, for: account.id)
         upsertAccount(account)
@@ -279,7 +485,12 @@ final class AuthManager {
                 qrLoginKey: qrLoginKey,
                 userID: userID
             )
-            try await completeLogin(siteURL: siteURL, token: tokens.token, privateToken: tokens.privatetoken)
+            try await completeLogin(
+                siteURL: siteURL,
+                token: tokens.token,
+                privateToken: tokens.privatetoken,
+                loginMethod: .qrScreenshot
+            )
 
         case .directToken(let siteURL, let siteSignature, let token, let privateToken):
             if let siteURL {
@@ -292,7 +503,12 @@ final class AuthManager {
                 tokenPreview: preview
             )
             let resolvedURL = try siteURL ?? validateSiteURL(pendingSiteURLString)
-            try await completeLogin(siteURL: resolvedURL, token: token, privateToken: privateToken)
+            try await completeLogin(
+                siteURL: resolvedURL,
+                token: token,
+                privateToken: privateToken,
+                loginMethod: .qrScreenshot
+            )
 
         case .siteURLOnly(let siteURL):
             pendingSiteURLString = siteURL.absoluteString
@@ -300,10 +516,35 @@ final class AuthManager {
         }
     }
 
-    private func completeLogin(siteURL: URL, token: String, privateToken: String?) async throws {
+    private func completeLogin(
+        siteURL: URL,
+        token: String,
+        privateToken: String?,
+        portalURL: URL? = nil,
+        portalCookies: [CodableHTTPCookie]? = nil,
+        loginMethod: MoodleLoginMethod = .mobileTokenFallback,
+        loginUsername: String? = nil,
+        loginPassword: String? = nil
+    ) async throws {
         let siteInfo = try await apiClient.fetchSiteInfo(siteURL: siteURL, token: token)
         let resolvedSiteURL = URL(string: siteInfo.siteurl).map(MoodleEndpoint.normalizeBaseURL) ?? siteURL
         let avatarURL = siteInfo.userpictureurl.flatMap(URL.init(string:))
+        let accountID = MoodleAccount.makeAccountID(siteURL: resolvedSiteURL, userID: siteInfo.userid)
+        let existingCredentials = try? await keychain.loadCredentials(for: accountID)
+        let existingAccount = accounts.first(where: { $0.id == accountID })
+
+        let resolvedPortalURL = portalURL ?? existingAccount?.portalURL ?? existingCredentials?.portalURL
+        let mergedPortalCookies: [CodableHTTPCookie]? = {
+            let incoming = portalCookies ?? []
+            let existing = existingCredentials?.portalCookies ?? []
+            let merged = CodableHTTPCookie.merge(existing: existing, incoming: incoming)
+            return merged.isEmpty ? nil : merged
+        }()
+
+        let savedLoginUser = nonEmpty(loginUsername)
+            ?? nonEmpty(existingCredentials?.loginUsername)
+            ?? nonEmpty(siteInfo.username)
+        let savedLoginPass = nonEmpty(loginPassword) ?? existingCredentials?.loginPassword
 
         let account = MoodleAccount(
             siteURL: resolvedSiteURL,
@@ -312,14 +553,24 @@ final class AuthManager {
             username: siteInfo.username,
             fullName: siteInfo.fullname,
             avatarURL: avatarURL,
-            lastSyncedAt: nil
+            authKind: .mobileToken,
+            lastSyncedAt: existingAccount?.lastSyncedAt,
+            portalURL: resolvedPortalURL,
+            loginMethod: loginMethod
         )
 
         let credentials = KeychainCredentials(
+            authKind: .mobileToken,
             siteURL: resolvedSiteURL,
             token: token,
             privateToken: privateToken,
-            userID: siteInfo.userid
+            userID: siteInfo.userid,
+            cookies: existingCredentials?.cookies,
+            sesskey: existingCredentials?.sesskey,
+            portalURL: resolvedPortalURL,
+            portalCookies: mergedPortalCookies,
+            loginUsername: savedLoginUser,
+            loginPassword: savedLoginPass
         )
         try await keychain.saveCredentials(credentials, for: account.id)
 
@@ -333,6 +584,7 @@ final class AuthManager {
             accounts.append(account)
         }
         activeAccountID = account.id
+        sessionVersion &+= 1
         persistAccounts()
     }
 
@@ -391,6 +643,29 @@ final class AuthManager {
         return Int(hash & 0x7FFF_FFFF)
     }
 
+    private nonisolated static func normalizedHosts(from url: URL, extra: [String]) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        let candidates = ([url.host()].compactMap { $0 }) + extra
+        for candidate in candidates {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !trimmed.isEmpty && !seen.contains(trimmed) {
+                seen.insert(trimmed)
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    private func nonEmpty(_ value: String?, excluding excluded: String? = nil) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed != excluded else {
+            return nil
+        }
+        return trimmed
+    }
+
     #if DEBUG
     static func previewAuthenticated(accounts: [MoodleAccount]) -> AuthManager {
         let suiteName = "mellow.preview.\(UUID().uuidString)"
@@ -407,9 +682,14 @@ final class AuthManager {
     #endif
 }
 
+private extension MoodleLoginMethod {
+    static let mobileTokenFallback: MoodleLoginMethod = .directLogin
+}
+
 #if DEBUG
 private actor InMemoryKeychainStore: KeychainStoring {
     private var storage: [String: KeychainCredentials] = [:]
+    private var portalLogins: [String: SavedPortalLogin] = [:]
 
     func saveCredentials(_ credentials: KeychainCredentials, for accountID: String) async throws {
         storage[accountID] = credentials
@@ -424,6 +704,21 @@ private actor InMemoryKeychainStore: KeychainStoring {
 
     func deleteCredentials(for accountID: String) async throws {
         storage.removeValue(forKey: accountID)
+    }
+
+    func savePortalLogin(_ login: SavedPortalLogin, for host: String) async throws {
+        portalLogins[host.lowercased()] = login
+    }
+
+    func loadPortalLogin(for host: String) async throws -> SavedPortalLogin {
+        guard let item = portalLogins[host.lowercased()] else {
+            throw KeychainError.itemNotFound
+        }
+        return item
+    }
+
+    func deletePortalLogin(for host: String) async throws {
+        portalLogins.removeValue(forKey: host.lowercased())
     }
 }
 #endif

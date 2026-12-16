@@ -6,6 +6,8 @@ nonisolated struct MoodleWebSessionPayload: Sendable {
     let assignments: MoodleAssignmentsResponseDTO
     let gradesByCourseID: [Int: MoodleGradeReportDTO]
     let calendarEvents: MoodleCalendarEventsResponseDTO
+    let resolvedSesskey: String?
+    let refreshedCookies: [CodableHTTPCookie]
 }
 
 /// Cookie-authenticated Moodle client for universities that disable `moodle_mobile_app` Web Services
@@ -69,12 +71,16 @@ actor MoodleWebSessionClient {
             storage: storage
         )
 
+        let refreshedCookies = (storage.cookies ?? []).compactMap(CodableHTTPCookie.init(cookie:))
+
         return MoodleWebSessionPayload(
             courses: courses,
             sectionsByCourseID: sectionsByCourseID,
             assignments: assignments,
             gradesByCourseID: gradesByCourseID,
-            calendarEvents: calendarEvents
+            calendarEvents: calendarEvents,
+            resolvedSesskey: sesskey,
+            refreshedCookies: refreshedCookies
         )
     }
 

@@ -26,6 +26,7 @@ struct OnboardingView: View {
 
     var authManager: AuthManager
     var canDismiss: Bool = false
+    var initialAccount: MoodleAccount? = nil
 
     @State private var selectedTab: LoginMethodTab = .qrScreenshot
     @State private var siteURLText: String = ""
@@ -35,10 +36,13 @@ struct OnboardingView: View {
     @State private var isFileImporterPresented = false
     @State private var localValidationError: String?
     @State private var portalTarget: PortalLaunchTarget?
+    @State private var didInitializeState = false
 
     @Namespace private var tabNamespace
 
     var body: some View {
+        @Bindable var bindableAuth = authManager
+
         VStack(spacing: 22) {
             headerSection
 
@@ -49,9 +53,9 @@ struct OnboardingView: View {
                 case .qrScreenshot:
                     qrScreenshotTab
                 case .directLogin:
-                    directLoginTab
+                    directLoginTab(rememberLoginInfo: $bindableAuth.rememberLoginInfo)
                 case .universitySSO:
-                    ssoLoginTab
+                    ssoLoginTab(rememberLoginInfo: $bindableAuth.rememberLoginInfo)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -62,13 +66,11 @@ struct OnboardingView: View {
         }
         .padding(28)
         .frame(width: 560)
-        .onAppear {
-            if siteURLText.isEmpty && !authManager.pendingSiteURLString.isEmpty {
-                siteURLText = authManager.pendingSiteURLString
-            }
+        .task {
+            await initializeSavedFieldsIfNeeded()
         }
         .onChange(of: authManager.pendingSiteURLString) { _, newValue in
-            if !newValue.isEmpty {
+            if !newValue.isEmpty && siteURLText.isEmpty {
                 siteURLText = newValue
             }
         }
@@ -85,7 +87,73 @@ struct OnboardingView: View {
             handleFileImportResult(result)
         }
         .sheet(item: $portalTarget) { target in
-            PortalWebLoginSheet(initialURL: target.url, authManager: authManager)
+            PortalWebLoginSheet(
+                initialURL: target.url,
+                authManager: authManager,
+                reconnectAccount: initialAccount
+            )
+        }
+    }
+
+    private func initializeSavedFieldsIfNeeded() async {
+        guard !didInitializeState else { return }
+        didInitializeState = true
+
+        if let initialAccount {
+            switch initialAccount.loginMethod {
+            case .directLogin:
+                selectedTab = .directLogin
+            case .universitySSO, .portalWeb:
+                selectedTab = .universitySSO
+            case .qrScreenshot:
+                selectedTab = .qrScreenshot
+            case nil:
+                if initialAccount.authKind == .webSession || initialAccount.portalURL != nil {
+                    selectedTab = .universitySSO
+                }
+            }
+
+            if let savedPortal = initialAccount.portalURL {
+                siteURLText = savedPortal.absoluteString
+            } else {
+                siteURLText = initialAccount.siteURL.absoluteString
+            }
+
+            if let creds = try? await authManager.credentials(for: initialAccount.id) {
+                if let savedUser = creds.loginUsername, !savedUser.isEmpty {
+                    username = savedUser
+                } else if initialAccount.username != "portal-user" {
+                    username = initialAccount.username
+                }
+                if let savedPass = creds.loginPassword, !savedPass.isEmpty {
+                    password = savedPass
+                }
+            }
+            return
+        }
+
+        if let lastTabRaw = authManager.lastPreferredTabRawValue,
+           let lastTab = LoginMethodTab(rawValue: lastTabRaw) {
+            selectedTab = lastTab
+        }
+
+        if siteURLText.isEmpty {
+            if !authManager.lastPortalURLString.isEmpty {
+                siteURLText = authManager.lastPortalURLString
+            } else if !authManager.pendingSiteURLString.isEmpty {
+                siteURLText = authManager.pendingSiteURLString
+            }
+        }
+
+        if let parsedURL = URL(string: siteURLText),
+           let host = parsedURL.host(),
+           let savedLogin = await authManager.loadSavedPortalLogin(for: [host]) {
+            if username.isEmpty && !savedLogin.username.isEmpty {
+                username = savedLogin.username
+            }
+            if password.isEmpty && !savedLogin.password.isEmpty {
+                password = savedLogin.password
+            }
         }
     }
 
@@ -99,7 +167,7 @@ struct OnboardingView: View {
                     .glassEffect(.regular.tint(.accentColor.opacity(0.2)), in: .rect(cornerRadius: 12))
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Connect to Moodle")
+                    Text(initialAccount == nil ? "Connect to Moodle" : "Reconnect Moodle Account")
                         .font(.title2.weight(.semibold))
                     Text("Sign in via Moodle Mobile QR screenshot, direct credentials, or university SSO. Multiple sites and accounts are saved separately.")
                         .font(.callout)
@@ -126,6 +194,7 @@ struct OnboardingView: View {
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
                         selectedTab = tab
+                        authManager.rememberSelectedLoginTab(tab.rawValue)
                         localValidationError = nil
                         authManager.clearErrors()
                     }
@@ -288,12 +357,14 @@ struct OnboardingView: View {
                     Button("Use Direct Login") {
                         siteURLText = siteURL.absoluteString
                         selectedTab = .directLogin
+                        authManager.rememberSelectedLoginTab(LoginMethodTab.directLogin.rawValue)
                     }
                     .buttonStyle(.glassProminent)
 
                     Button("Use University SSO") {
                         siteURLText = siteURL.absoluteString
                         selectedTab = .universitySSO
+                        authManager.rememberSelectedLoginTab(LoginMethodTab.universitySSO.rawValue)
                     }
                     .buttonStyle(.glass)
                 }
@@ -304,7 +375,7 @@ struct OnboardingView: View {
         }
     }
 
-    private var directLoginTab: some View {
+    private func directLoginTab(rememberLoginInfo: Binding<Bool>) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Moodle Site URL")
@@ -333,14 +404,20 @@ struct OnboardingView: View {
             }
 
             HStack {
+                Toggle("Save login info in Keychain", isOn: rememberLoginInfo)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+
                 Spacer()
                 Button {
                     localValidationError = nil
+                    authManager.rememberSelectedLoginTab(LoginMethodTab.directLogin.rawValue)
                     Task {
                         await authManager.signInDirect(
                             siteURLString: siteURLText,
                             username: username,
-                            password: password
+                            password: password,
+                            saveLoginInfo: rememberLoginInfo.wrappedValue
                         )
                     }
                 } label: {
@@ -369,7 +446,7 @@ struct OnboardingView: View {
         }
     }
 
-    private var ssoLoginTab: some View {
+    private func ssoLoginTab(rememberLoginInfo: Binding<Bool>) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Student Portal or Moodle URL")
@@ -380,13 +457,36 @@ struct OnboardingView: View {
                     .autocorrectionDisabled()
             }
 
-            Text("Sign in through your university's student services portal and click the Moodle link to auto-login. Mellow will capture your Moodle mobile session automatically.")
+            let savedURLCandidates = savedPortalQuickPicks
+            if !savedURLCandidates.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(savedURLCandidates, id: \.self) { urlString in
+                            Button {
+                                siteURLText = urlString
+                            } label: {
+                                Label(urlHostLabel(for: urlString), systemImage: "clock.arrow.circlepath")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            Text("Sign in through your university's student services portal and click the Moodle link. Mellow saves your portal URL, session tokens/cookies, and login info in macOS Keychain.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            Toggle("Save portal URL, cookies, and login info in Keychain", isOn: rememberLoginInfo)
+                .toggleStyle(.checkbox)
+                .font(.caption)
 
             HStack(spacing: 10) {
                 Button {
                     localValidationError = nil
+                    authManager.rememberSelectedLoginTab(LoginMethodTab.universitySSO.rawValue)
                     Task {
                         await authManager.signInWithSSO(siteURLString: siteURLText)
                     }
@@ -403,8 +503,10 @@ struct OnboardingView: View {
 
                 Button {
                     localValidationError = nil
+                    authManager.rememberSelectedLoginTab(LoginMethodTab.universitySSO.rawValue)
                     do {
                         let url = try authManager.validateSiteURL(siteURLText)
+                        authManager.rememberLastPortalURL(url)
                         portalTarget = PortalLaunchTarget(url: url)
                     } catch {
                         localValidationError = error.localizedDescription
@@ -425,6 +527,23 @@ struct OnboardingView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1)
         }
+    }
+
+    private var savedPortalQuickPicks: [String] {
+        var urls: [String] = []
+        var seen: Set<String> = []
+        let candidates = ([authManager.lastPortalURLString] + authManager.accounts.compactMap { $0.portalURL?.absoluteString } + authManager.accounts.map { $0.siteURL.absoluteString })
+        for candidate in candidates {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !seen.contains(trimmed) else { continue }
+            seen.insert(trimmed)
+            urls.append(trimmed)
+        }
+        return urls
+    }
+
+    private func urlHostLabel(for urlString: String) -> String {
+        URL(string: urlString)?.host() ?? urlString
     }
 
     private func errorBanner(_ message: String) -> some View {

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="dist/Mellow-1.0.2.dmg">Download Installer (v1.0.2 .dmg)</a> ·
+  <a href="dist/Mellow-1.0.3.dmg">Download Installer (v1.0.3 .dmg)</a> ·
   <a href="#features--functions">Features</a> ·
   <a href="#installation-dmg">Installation</a> ·
   <a href="#building-from-source">Build from Source</a>
@@ -28,6 +28,7 @@
 ### Authentication & Multi-Account Management
 - **Moodle Mobile QR Sign-In** — Drag and drop a QR screenshot from Finder, paste from clipboard (`⌘V`), or import a PNG/JPEG/HEIC image to sign in automatically.
 - **Direct Credentials & University SSO** — Sign in with a Moodle site URL and credentials, or authenticate through your university's web/SSO portal (`ASWebAuthenticationSession` and in-app portal web login with automatic token/session extraction).
+- **Persistent Portal & Session Storage** — Saves your portal URL, SSO/Moodle session cookies, tokens, and optional portal login info per account in the **macOS Keychain** for seamless one-click reconnect and auto-fill.
 - **Multiple Accounts & Sites** — Connect multiple Moodle sites or accounts, switch seamlessly from the toolbar or Settings (`⌘,`), and keep credentials isolated per account in the **macOS Keychain**.
 
 ### Dashboard, Calendar & Deadlines
@@ -55,8 +56,8 @@
 
 ## Installation (`.dmg`)
 
-1. Download [`dist/Mellow-1.0.2.dmg`](dist/Mellow-1.0.2.dmg) (or grab it from the repository's **Releases** page).
-2. Double-click `Mellow-1.0.2.dmg` to mount the disk image.
+1. Download [`dist/Mellow-1.0.3.dmg`](dist/Mellow-1.0.3.dmg) (or grab it from the repository's **Releases** page).
+2. Double-click `Mellow-1.0.3.dmg` to mount the disk image.
 3. Drag **Mellow.app** onto the **Applications** shortcut inside the installer window (if updating, click **Replace** when prompted).
 4. Open **Mellow** from **Applications** or **Spotlight**.
 
@@ -74,7 +75,7 @@
 Open `Mellow.xcodeproj` in Xcode and run the `Mellow` scheme (`⌘R`).
 
 ### Build the `.dmg` Installer Locally
-Run the DMG packaging script from the repository root to compile a Release build and generate `dist/Mellow-1.0.2.dmg`:
+Run the DMG packaging script from the repository root to compile a Release build and generate `dist/Mellow-1.0.3.dmg`:
 
 ```bash
 ./scripts/build-dmg.sh
@@ -109,9 +110,9 @@ Mellow/
 │   │   └── Updates/         # Update progress & release notes sheet
 │   ├── Models/DTOs/         # Codable Moodle API response DTOs
 │   └── SharedUI/            # Liquid Glass filters, status pills, download overlay
-├── MellowTests/             # Updater, QR parser, & Moodle decoder unit tests
+├── MellowTests/             # Auth persistence, updater, QR parser, & decoder unit tests
 ├── scripts/build-dmg.sh     # Automated Release build & macOS .dmg installer builder
 ├── scripts/build-pkg.sh     # Automated Release build & macOS .pkg installer builder
 ├── docs/app-icon.png        # Rendered application icon
-└── dist/Mellow-1.0.2.dmg    # Ready-to-install macOS .dmg disk image
+└── dist/Mellow-1.0.3.dmg    # Ready-to-install macOS .dmg disk image
 ```

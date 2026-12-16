@@ -1,5 +1,25 @@
 import Foundation
 
+nonisolated enum MoodleLoginMethod: String, Codable, Sendable, Hashable {
+    case qrScreenshot
+    case directLogin
+    case universitySSO
+    case portalWeb
+
+    var displayName: String {
+        switch self {
+        case .qrScreenshot:
+            return "QR Login"
+        case .directLogin:
+            return "Direct Login"
+        case .universitySSO:
+            return "University SSO"
+        case .portalWeb:
+            return "University Portal"
+        }
+    }
+}
+
 nonisolated struct MoodleAccount: Identifiable, Codable, Sendable, Hashable {
     let id: String
     let siteURL: URL
@@ -10,6 +30,8 @@ nonisolated struct MoodleAccount: Identifiable, Codable, Sendable, Hashable {
     let avatarURL: URL?
     var authKind: MoodleAuthKind
     var lastSyncedAt: Date?
+    var portalURL: URL?
+    var loginMethod: MoodleLoginMethod?
 
     var siteHost: String {
         siteURL.host() ?? siteURL.absoluteString
@@ -23,7 +45,9 @@ nonisolated struct MoodleAccount: Identifiable, Codable, Sendable, Hashable {
         fullName: String,
         avatarURL: URL? = nil,
         authKind: MoodleAuthKind = .mobileToken,
-        lastSyncedAt: Date? = nil
+        lastSyncedAt: Date? = nil,
+        portalURL: URL? = nil,
+        loginMethod: MoodleLoginMethod? = nil
     ) {
         let normalizedURL = MoodleEndpoint.normalizeBaseURL(siteURL)
         self.siteURL = normalizedURL
@@ -34,11 +58,14 @@ nonisolated struct MoodleAccount: Identifiable, Codable, Sendable, Hashable {
         self.avatarURL = avatarURL
         self.authKind = authKind
         self.lastSyncedAt = lastSyncedAt
+        self.portalURL = portalURL
+        self.loginMethod = loginMethod
         self.id = Self.makeAccountID(siteURL: normalizedURL, userID: userID)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, siteURL, siteName, userID, username, fullName, avatarURL, authKind, lastSyncedAt
+        case portalURL, loginMethod
     }
 
     init(from decoder: any Decoder) throws {
@@ -52,6 +79,8 @@ nonisolated struct MoodleAccount: Identifiable, Codable, Sendable, Hashable {
         self.avatarURL = try container.decodeIfPresent(URL.self, forKey: .avatarURL)
         self.authKind = try container.decodeIfPresent(MoodleAuthKind.self, forKey: .authKind) ?? .mobileToken
         self.lastSyncedAt = try container.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+        self.portalURL = try container.decodeIfPresent(URL.self, forKey: .portalURL)
+        self.loginMethod = try container.decodeIfPresent(MoodleLoginMethod.self, forKey: .loginMethod)
     }
 
     static func makeAccountID(siteURL: URL, userID: Int) -> String {

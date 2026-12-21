@@ -167,6 +167,9 @@ struct RootView: View {
                 Label("Dashboard", systemImage: "rectangle.grid.2x2")
                     .tag(SidebarDestination.dashboard)
 
+                Label("Course Categories", systemImage: "folder")
+                    .tag(SidebarDestination.categories)
+
                 Label("Calendar & Deadlines", systemImage: "calendar")
                     .tag(SidebarDestination.calendar)
 
@@ -214,6 +217,19 @@ struct RootView: View {
                         }
                     }
                 },
+                onReconnect: {
+                    reconnectActiveAccount()
+                }
+            ) { courseID in
+                appState.selectedDestination = .course(courseID)
+            }
+
+        case .categories:
+            CourseCategoriesView(
+                account: authManager.activeAccount,
+                enrolledCourseIDs: Set(allCourses.filter { $0.accountID == authManager.activeAccountID }.map(\.courseID)),
+                searchText: appState.searchText,
+                syncEngine: syncEngine,
                 onReconnect: {
                     reconnectActiveAccount()
                 }

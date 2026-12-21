@@ -144,6 +144,50 @@ actor MoodleAPIClient: MoodleAPIClientProtocol {
         return try decoder.decodeREST(MoodleCalendarEventsResponseDTO.self, from: data)
     }
 
+    func fetchCourseCategories(
+        siteURL: URL,
+        token: String
+    ) async throws -> [MoodleCourseCategoryDTO] {
+        let data = try await callRESTFunction(
+            siteURL: siteURL,
+            token: token,
+            endpoint: .courseCategories,
+            parameters: [
+                URLQueryItem(name: "addsubcategories", value: "1")
+            ]
+        )
+        let flat = try decoder.decodeREST([MoodleCourseCategoryDTO].self, from: data)
+        return MoodleCourseCategoryDTO.buildTree(from: flat)
+    }
+
+    func fetchCoursesByCategory(
+        siteURL: URL,
+        token: String,
+        categoryID: Int
+    ) async throws -> [MoodleCategoryCourseDTO] {
+        let data = try await callRESTFunction(
+            siteURL: siteURL,
+            token: token,
+            endpoint: .coursesByCategory(categoryID: categoryID),
+            parameters: [
+                URLQueryItem(name: "field", value: "category"),
+                URLQueryItem(name: "value", value: String(categoryID))
+            ]
+        )
+        let response = try decoder.decodeREST(MoodleCoursesByFieldResponseDTO.self, from: data)
+        return response.courses.map { course in
+            MoodleCategoryCourseDTO(
+                id: course.id,
+                fullName: course.displayname ?? course.fullname,
+                shortName: course.shortname,
+                summary: course.summary,
+                urlString: siteURL.appending(path: "course/view.php")
+                    .appending(queryItems: [URLQueryItem(name: "id", value: String(course.id))])
+                    .absoluteString
+            )
+        }
+    }
+
     func fetchAutologinRedirectURL(
         siteURL: URL,
         token: String,

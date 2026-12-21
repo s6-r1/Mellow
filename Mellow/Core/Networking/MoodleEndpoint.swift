@@ -10,6 +10,8 @@ nonisolated enum MoodleEndpoint: Sendable {
     case assignments(courseIDs: [Int])
     case gradeItems(courseID: Int, userID: Int)
     case calendarEvents(timeStart: TimeInterval, timeEnd: TimeInterval)
+    case courseCategories
+    case coursesByCategory(categoryID: Int)
     case autologinKey
 
     var wsFunctionName: String? {
@@ -30,6 +32,10 @@ nonisolated enum MoodleEndpoint: Sendable {
             return "gradereport_user_get_grade_items"
         case .calendarEvents:
             return "core_calendar_get_calendar_events"
+        case .courseCategories:
+            return "core_course_get_categories"
+        case .coursesByCategory:
+            return "core_course_get_courses_by_field"
         case .autologinKey:
             return "tool_mobile_get_autologin_key"
         }
@@ -56,7 +62,7 @@ nonisolated enum MoodleEndpoint: Sendable {
                 throw MoodleAPIError.invalidEndpointURL
             }
             return url
-        case .siteInfo, .userCourses, .courseContents, .assignments, .gradeItems, .calendarEvents, .autologinKey:
+        case .siteInfo, .userCourses, .courseContents, .assignments, .gradeItems, .calendarEvents, .courseCategories, .coursesByCategory, .autologinKey:
             return trimmedBase.appending(path: "webservice/rest/server.php")
         }
     }

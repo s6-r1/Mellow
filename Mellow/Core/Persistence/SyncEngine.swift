@@ -393,6 +393,72 @@ final class SyncEngine {
         return nil
     }
 
+    func fetchCourseCategories(
+        for account: MoodleAccount
+    ) async throws -> [MoodleCourseCategoryDTO] {
+        let credentials = try await keychain.loadCredentials(for: account.id)
+        let siteURL = credentials.siteURL
+
+        switch credentials.authKind {
+        case .webSession:
+            return try await webSessionClient.fetchCourseCategories(
+                siteURL: siteURL,
+                cookies: credentials.cookies ?? []
+            )
+
+        case .mobileToken:
+            if let liveClient = apiClient as? MoodleAPIClient,
+               let categories = try? await liveClient.fetchCourseCategories(
+                siteURL: siteURL,
+                token: credentials.token
+               ),
+               !categories.isEmpty {
+                return categories
+            }
+            // Fallback to site home HTML for Moodle instances that disable `core_course_get_categories`.
+            return try await webSessionClient.fetchCourseCategories(
+                siteURL: siteURL,
+                cookies: credentials.cookies ?? []
+            )
+        }
+    }
+
+    func fetchCategoryDetail(
+        categoryID: Int,
+        for account: MoodleAccount
+    ) async throws -> MoodleCategoryDetailDTO {
+        let credentials = try await keychain.loadCredentials(for: account.id)
+        let siteURL = credentials.siteURL
+
+        switch credentials.authKind {
+        case .webSession:
+            return try await webSessionClient.fetchCategoryDetail(
+                siteURL: siteURL,
+                cookies: credentials.cookies ?? [],
+                categoryID: categoryID
+            )
+
+        case .mobileToken:
+            if let liveClient = apiClient as? MoodleAPIClient,
+               let courses = try? await liveClient.fetchCoursesByCategory(
+                siteURL: siteURL,
+                token: credentials.token,
+                categoryID: categoryID
+               ) {
+                return MoodleCategoryDetailDTO(
+                    categoryID: categoryID,
+                    subcategories: [],
+                    courses: courses
+                )
+            }
+            return try await webSessionClient.fetchCategoryDetail(
+                siteURL: siteURL,
+                cookies: credentials.cookies ?? [],
+                categoryID: categoryID
+            )
+        }
+    }
+
     private func upsertDownloadProgress(id: String, title: String, progress: Double, totalBytes: Int64?) {
         let item = DownloadTaskItem(id: id, title: title, progress: progress, totalBytes: totalBytes)
         if let index = activeDownloads.firstIndex(where: { $0.id == id }) {

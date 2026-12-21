@@ -661,6 +661,86 @@ actor MoodleWebSessionClient {
         }
         return MoodleWebSessionHTMLParser.extractURLTarget(fromURLModuleHTML: html, baseURL: response.url ?? url)
     }
+
+    func fetchCourseCategories(
+        siteURL: URL,
+        cookies: [CodableHTTPCookie]
+    ) async throws -> [MoodleCourseCategoryDTO] {
+        let (session, storage) = makeSession(cookies: cookies, siteURL: siteURL)
+        defer { session.finishTasksAndInvalidate() }
+
+        let candidatePaths = ["index.php?redirect=0", "course/index.php"]
+        var sawUnauthorized = false
+        var lastError: Error?
+
+        for relativePath in candidatePaths {
+            guard let targetURL = URL(string: relativePath, relativeTo: siteURL)?.absoluteURL else {
+                continue
+            }
+            do {
+                let (html, finalURL) = try await fetchHTML(
+                    url: targetURL,
+                    session: session,
+                    cookies: cookies,
+                    storage: storage
+                )
+                if finalURL.path.contains("/login/") || MoodleWebSessionHTMLParser.isLoginHTML(html) {
+                    sawUnauthorized = true
+                    continue
+                }
+                let categories = MoodleWebSessionHTMLParser.parseCategoriesFromHTML(html, siteURL: siteURL)
+                if !categories.isEmpty {
+                    return categories
+                }
+            } catch let error as MoodleAPIError where error == .unauthorized {
+                sawUnauthorized = true
+            } catch {
+                lastError = error
+            }
+        }
+
+        if sawUnauthorized {
+            throw MoodleAPIError.unauthorized
+        }
+        if let lastError {
+            throw lastError
+        }
+        return []
+    }
+
+    func fetchCategoryDetail(
+        siteURL: URL,
+        cookies: [CodableHTTPCookie],
+        categoryID: Int
+    ) async throws -> MoodleCategoryDetailDTO {
+        let (session, storage) = makeSession(cookies: cookies, siteURL: siteURL)
+        defer { session.finishTasksAndInvalidate() }
+
+        var components = URLComponents(
+            url: siteURL.appending(path: "course/index.php"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "categoryid", value: String(categoryID))]
+        guard let targetURL = components?.url else {
+            throw MoodleAPIError.invalidEndpointURL
+        }
+
+        let (html, finalURL) = try await fetchHTML(
+            url: targetURL,
+            session: session,
+            cookies: cookies,
+            storage: storage
+        )
+        if finalURL.path.contains("/login/") || MoodleWebSessionHTMLParser.isLoginHTML(html) {
+            throw MoodleAPIError.unauthorized
+        }
+
+        return MoodleWebSessionHTMLParser.parseCategoryDetailFromHTML(
+            html,
+            categoryID: categoryID,
+            siteURL: siteURL
+        )
+    }
 }
 
 nonisolated enum MoodleWebSessionHTMLParser: Sendable {
@@ -1076,6 +1156,232 @@ nonisolated enum MoodleWebSessionHTMLParser: Sendable {
             )
         }
         return items
+    }
+
+    static func parseCategoriesFromHTML(_ html: String, siteURL: URL) -> [MoodleCourseCategoryDTO] {
+        let sanitizedHTML = stripAccessibilityLabels(html)
+        let structured = parseStructuredCategories(from: sanitizedHTML, siteURL: siteURL)
+        if !structured.isEmpty {
+            return structured
+        }
+        return parseFallbackCategoryLinks(from: sanitizedHTML, siteURL: siteURL, excludingCategoryID: nil)
+    }
+
+    static func parseCategoryDetailFromHTML(
+        _ html: String,
+        categoryID: Int,
+        siteURL: URL
+    ) -> MoodleCategoryDetailDTO {
+        let sanitizedHTML = stripAccessibilityLabels(html)
+        let allSubcategories = parseCategoriesFromHTML(sanitizedHTML, siteURL: siteURL)
+            .filter { $0.id != categoryID }
+
+        let subcategories: [MoodleCourseCategoryDTO]
+        if let containerHTML = RichTextLinkFormatter.extractBalancedDivContent(
+            in: sanitizedHTML,
+            classPattern: "subcategories"
+        ) {
+            let scoped = parseCategoriesFromHTML(containerHTML, siteURL: siteURL)
+                .filter { $0.id != categoryID }
+            subcategories = scoped.isEmpty ? allSubcategories : scoped
+        } else {
+            subcategories = allSubcategories
+        }
+
+        let coursesContainerHTML = RichTextLinkFormatter.extractBalancedDivContent(
+            in: sanitizedHTML,
+            classPattern: #"\bcourses\b"#
+        ) ?? sanitizedHTML
+
+        let parsedCourses = parseCoursesFromHTML(coursesContainerHTML)
+            .filter { $0.id > 1 }
+            .map { course in
+                let courseURL = siteURL.appending(path: "course/view.php")
+                    .appending(queryItems: [URLQueryItem(name: "id", value: String(course.id))])
+                    .absoluteString
+                return MoodleCategoryCourseDTO(
+                    id: course.id,
+                    fullName: course.displayname ?? course.fullname,
+                    shortName: course.shortname,
+                    summary: course.summary,
+                    urlString: courseURL
+                )
+            }
+
+        return MoodleCategoryDetailDTO(
+            categoryID: categoryID,
+            subcategories: subcategories,
+            courses: parsedCourses
+        )
+    }
+
+    private static func parseStructuredCategories(from html: String, siteURL: URL) -> [MoodleCourseCategoryDTO] {
+        // Focus on the course category listing region when present so sidebar/nav links don't pollute the tree.
+        let scopedHTML: String
+        if let region = RichTextLinkFormatter.extractBalancedDivContent(
+            in: html,
+            classPattern: "course_category_tree"
+        ) {
+            scopedHTML = region
+        } else if let frontpage = RichTextLinkFormatter.extractBalancedDivContent(
+            in: html,
+            classPattern: "frontpage-category"
+        ) {
+            scopedHTML = frontpage
+        } else {
+            scopedHTML = html
+        }
+
+        let pattern = #"<div\b([^>]*\bdata-categoryid=["'](\d+)["'][^>]*)>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return []
+        }
+
+        let nsHTML = scopedHTML as NSString
+        let matches = regex.matches(in: scopedHTML, range: NSRange(location: 0, length: nsHTML.length))
+        guard !matches.isEmpty else { return [] }
+
+        var nodes: [MoodleCourseCategoryDTO] = []
+        var seenIDs: Set<Int> = []
+        // Track the most recent category ID seen at each depth to reconstruct parent relationships.
+        var latestIDByDepth: [Int: Int] = [:]
+
+        for (index, match) in matches.enumerated() where match.numberOfRanges >= 3 {
+            let attributes = nsHTML.substring(with: match.range(at: 1))
+            guard let categoryID = Int(nsHTML.substring(with: match.range(at: 2))),
+                  categoryID > 0,
+                  seenIDs.insert(categoryID).inserted else {
+                continue
+            }
+
+            let depthString = firstRegexCapture(in: attributes, pattern: #"data-depth=["'](\d+)["']"#)
+            let depth = max(1, Int(depthString ?? "1") ?? 1)
+
+            let bodyStart = match.range.location + match.range.length
+            let nextStart = index + 1 < matches.count ? matches[index + 1].range.location : nsHTML.length
+            let slice = nsHTML.substring(with: NSRange(location: bodyStart, length: max(0, nextStart - bodyStart)))
+
+            let rawLinkName = firstRegexCapture(
+                in: slice,
+                pattern: #"<a\b[^>]*href=["'][^"']*categoryid=\#(categoryID)\b[^"']*["'][^>]*>([\s\S]*?)</a>"#
+            ) ?? firstRegexCapture(
+                in: slice,
+                pattern: #"class=["'][^"']*categoryname[^"']*["'][^>]*>([\s\S]*?)</(?:h\d|div|span)>"#
+            )
+
+            guard let rawLinkName else { continue }
+            let rawCleanName = cleanHTML(rawLinkName)
+            let (name, trailingCount) = splitTrailingCount(from: rawCleanName)
+            guard !name.isEmpty else { continue }
+
+            let spanCountString = firstRegexCapture(
+                in: slice,
+                pattern: #"class=["'][^"']*numberofcourse[^"']*["'][^>]*>([\s\S]*?)</span>"#
+            ).map { cleanHTML($0) }
+            let extractedCount = parseFirstInteger(in: spanCountString) ?? trailingCount ?? 0
+
+            let parentID = depth > 1 ? (latestIDByDepth[depth - 1] ?? 0) : 0
+            latestIDByDepth[depth] = categoryID
+            for existingDepth in latestIDByDepth.keys where existingDepth > depth {
+                latestIDByDepth.removeValue(forKey: existingDepth)
+            }
+
+            let categoryURL = siteURL.appending(path: "course/index.php")
+                .appending(queryItems: [URLQueryItem(name: "categoryid", value: String(categoryID))])
+                .absoluteString
+
+            nodes.append(
+                MoodleCourseCategoryDTO(
+                    id: categoryID,
+                    name: name,
+                    parent: parentID,
+                    coursecount: extractedCount,
+                    description: nil,
+                    depth: depth,
+                    urlString: categoryURL
+                )
+            )
+        }
+
+        return MoodleCourseCategoryDTO.buildTree(from: nodes)
+    }
+
+    private static func parseFallbackCategoryLinks(
+        from html: String,
+        siteURL: URL,
+        excludingCategoryID: Int?
+    ) -> [MoodleCourseCategoryDTO] {
+        let pattern = #"<a\b[^>]*href=["'][^"']*course/index\.php\?[^"']*categoryid=(\d+)[^"']*["'][^>]*>([\s\S]*?)</a>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return []
+        }
+
+        let nsHTML = html as NSString
+        let matches = regex.matches(in: html, range: NSRange(location: 0, length: nsHTML.length))
+        var seen: Set<Int> = []
+        var categories: [MoodleCourseCategoryDTO] = []
+
+        for match in matches where match.numberOfRanges >= 3 {
+            guard let categoryID = Int(nsHTML.substring(with: match.range(at: 1))),
+                  categoryID > 0,
+                  categoryID != excludingCategoryID,
+                  seen.insert(categoryID).inserted else {
+                continue
+            }
+
+            let rawInner = nsHTML.substring(with: match.range(at: 2))
+            let (name, trailingCount) = splitTrailingCount(from: cleanHTML(rawInner))
+            guard !name.isEmpty, !isNavigationNoise(name) else { continue }
+
+            // Peek briefly after </a> for a sibling `<span class="numberofcourse">(N)</span>`.
+            let afterStart = match.range.location + match.range.length
+            let afterLength = min(140, max(0, nsHTML.length - afterStart))
+            let afterSlice = nsHTML.substring(with: NSRange(location: afterStart, length: afterLength))
+            let spanCountString = firstRegexCapture(
+                in: afterSlice,
+                pattern: #"^\s*<span[^>]*class=["'][^"']*numberofcourse[^"']*["'][^>]*>([\s\S]*?)</span>"#
+            ).map { cleanHTML($0) }
+            let count = parseFirstInteger(in: spanCountString) ?? trailingCount ?? 0
+
+            let categoryURL = siteURL.appending(path: "course/index.php")
+                .appending(queryItems: [URLQueryItem(name: "categoryid", value: String(categoryID))])
+                .absoluteString
+
+            categories.append(
+                MoodleCourseCategoryDTO(
+                    id: categoryID,
+                    name: name,
+                    parent: 0,
+                    coursecount: count,
+                    description: nil,
+                    depth: 1,
+                    urlString: categoryURL
+                )
+            )
+        }
+
+        return categories
+    }
+
+    private static func splitTrailingCount(from text: String) -> (name: String, count: Int?) {
+        let pattern = #"^(.*?)\s*\((\d+)\)\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)),
+              match.numberOfRanges >= 3 else {
+            return (text, nil)
+        }
+        let ns = text as NSString
+        let name = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let count = Int(ns.substring(with: match.range(at: 2)))
+        return (name.isEmpty ? text : name, count)
+    }
+
+    private static func parseFirstInteger(in text: String?) -> Int? {
+        guard let text,
+              let match = firstRegexCapture(in: text, pattern: #"(\d+)"#) else {
+            return nil
+        }
+        return Int(match)
     }
 
     private static func isNavigationNoise(_ title: String) -> Bool {

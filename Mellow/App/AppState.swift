@@ -3,6 +3,7 @@ import Observation
 
 enum SidebarDestination: Hashable, Sendable {
     case dashboard
+    case categories
     case calendar
     case grades
     case course(Int)

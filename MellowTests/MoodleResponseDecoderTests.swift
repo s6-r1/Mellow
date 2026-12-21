@@ -460,4 +460,84 @@ struct MoodleResponseDecoderTests {
         MoodleFileDownloadHelper.clearSessionCache(baseDirectory: sandboxRoot)
         #expect(!FileManager.default.fileExists(atPath: destinationURL.path(percentEncoded: false)))
     }
+
+    @Test("Decodes Moodle course categories REST response and builds nested tree")
+    func decodesCourseCategoriesAndBuildsTree() throws {
+        let json = """
+        [
+            {"id": 10, "name": "كلية الهندسة", "parent": 0, "coursecount": 0, "depth": 1},
+            {"id": 11, "name": "قسم الحاسبات", "parent": 10, "coursecount": 4, "depth": 2},
+            {"id": 20, "name": "مقرر قضايا مجتمعية", "parent": 0, "coursecount": 1, "depth": 1}
+        ]
+        """
+
+        let flat = try decoder.decodeREST([MoodleCourseCategoryDTO].self, from: Data(json.utf8))
+        let tree = MoodleCourseCategoryDTO.buildTree(from: flat)
+
+        #expect(tree.count == 2)
+        #expect(tree[0].name == "كلية الهندسة")
+        #expect(tree[0].subcategories.count == 1)
+        #expect(tree[0].subcategories[0].name == "قسم الحاسبات")
+        #expect(tree[0].subcategories[0].coursecount == 4)
+        #expect(tree[1].name == "مقرر قضايا مجتمعية")
+        #expect(tree[1].coursecount == 1)
+    }
+
+    @Test("Parses structured and fallback course categories from Moodle HTML")
+    func parsesCourseCategoriesFromHTML() {
+        let siteURL = URL(string: "https://lms1.mans.edu.eg/moodle2027")!
+        let structuredHTML = """
+        <div class="course_category_tree clearfix frontpage-category-combo">
+            <div class="content">
+                <div class="subcategories">
+                    <div class="category with_children collapsed" data-categoryid="1" data-depth="1">
+                        <div class="info">
+                            <h3 class="categoryname">
+                                <a href="https://lms1.mans.edu.eg/moodle2027/course/index.php?categoryid=1">كلية الهندسة</a>
+                            </h3>
+                        </div>
+                    </div>
+                    <div class="category not_loaded" data-categoryid="2" data-depth="2">
+                        <div class="info">
+                            <h4 class="categoryname">
+                                <a href="https://lms1.mans.edu.eg/moodle2027/course/index.php?categoryid=2">هندسة الحاسبات</a>
+                                <span class="numberofcourse"> (3)</span>
+                            </h4>
+                        </div>
+                    </div>
+                    <div class="category loaded" data-categoryid="7" data-depth="1">
+                        <div class="info">
+                            <h3 class="categoryname">
+                                <a href="https://lms1.mans.edu.eg/moodle2027/course/index.php?categoryid=7">مقرر قضايا مجتمعية (1)</a>
+                            </h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        """
+
+        let categories = MoodleWebSessionHTMLParser.parseCategoriesFromHTML(structuredHTML, siteURL: siteURL)
+        #expect(categories.count == 2)
+        #expect(categories[0].id == 1)
+        #expect(categories[0].name == "كلية الهندسة")
+        #expect(categories[0].subcategories.count == 1)
+        #expect(categories[0].subcategories[0].id == 2)
+        #expect(categories[0].subcategories[0].coursecount == 3)
+        #expect(categories[1].id == 7)
+        #expect(categories[1].name == "مقرر قضايا مجتمعية")
+        #expect(categories[1].coursecount == 1)
+
+        let detailHTML = """
+        <div class="courses category-browse">
+            <div class="coursebox">
+                <a href="https://lms1.mans.edu.eg/moodle2027/course/view.php?id=555">قضايا مجتمعية 2027</a>
+            </div>
+        </div>
+        """
+        let detail = MoodleWebSessionHTMLParser.parseCategoryDetailFromHTML(detailHTML, categoryID: 7, siteURL: siteURL)
+        #expect(detail.courses.count == 1)
+        #expect(detail.courses[0].id == 555)
+        #expect(detail.courses[0].fullName == "قضايا مجتمعية 2027")
+    }
 }

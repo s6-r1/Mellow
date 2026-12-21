@@ -280,11 +280,24 @@ final class SyncEngine {
     func prepareWebActivitySession(
         for targetURL: URL,
         account: MoodleAccount
-    ) async throws -> (url: URL, cookies: [CodableHTTPCookie]?) {
+    ) async throws -> PreparedWebActivitySession {
         let credentials = try await keychain.loadCredentials(for: account.id)
+        let moodleHost = credentials.siteURL.host()?.lowercased() ?? account.siteHost.lowercased()
+        let savedLogin = await resolveSavedLogin(
+            for: credentials,
+            account: account,
+            targetURL: targetURL
+        )
+        let storedCookies = credentials.cookies?.isEmpty == false ? credentials.cookies : nil
+
         switch credentials.authKind {
         case .webSession:
-            return (targetURL, credentials.cookies)
+            return PreparedWebActivitySession(
+                url: targetURL,
+                cookies: storedCookies,
+                savedLogin: savedLogin,
+                moodleHost: moodleHost
+            )
         case .mobileToken:
             if let privateToken = credentials.privateToken,
                !privateToken.isEmpty,
@@ -296,10 +309,66 @@ final class SyncEngine {
                 userID: credentials.userID,
                 targetURL: targetURL
                ) {
-                return (autologinURL, nil)
+                return PreparedWebActivitySession(
+                    url: autologinURL,
+                    cookies: storedCookies,
+                    savedLogin: savedLogin,
+                    moodleHost: moodleHost
+                )
             }
-            return (targetURL, nil)
+            return PreparedWebActivitySession(
+                url: targetURL,
+                cookies: storedCookies,
+                savedLogin: savedLogin,
+                moodleHost: moodleHost
+            )
         }
+    }
+
+    func updateStoredWebCookies(
+        _ cookies: [CodableHTTPCookie],
+        for account: MoodleAccount
+    ) async {
+        guard !cookies.isEmpty,
+              let credentials = try? await keychain.loadCredentials(for: account.id) else {
+            return
+        }
+        let updated = credentials.withUpdatedWebSession(cookies: cookies, sesskey: nil)
+        try? await keychain.saveCredentials(updated, for: account.id)
+    }
+
+    private func resolveSavedLogin(
+        for credentials: KeychainCredentials,
+        account: MoodleAccount,
+        targetURL: URL
+    ) async -> WebActivitySavedLogin? {
+        if let username = credentials.loginUsername?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let password = credentials.loginPassword,
+           !username.isEmpty,
+           !password.isEmpty {
+            return WebActivitySavedLogin(username: username, password: password)
+        }
+
+        let candidateHosts = [
+            credentials.siteURL.host(),
+            account.portalURL?.host(),
+            targetURL.host()
+        ]
+        var seen: Set<String> = []
+        for rawHost in candidateHosts {
+            guard let host = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  !host.isEmpty,
+                  seen.insert(host).inserted else {
+                continue
+            }
+            if let savedPortal = try? await keychain.loadPortalLogin(for: host) {
+                let username = savedPortal.username.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !username.isEmpty && !savedPortal.password.isEmpty {
+                    return WebActivitySavedLogin(username: username, password: savedPortal.password)
+                }
+            }
+        }
+        return nil
     }
 
     func resolveExternalOrRedirectURL(

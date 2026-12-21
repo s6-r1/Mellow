@@ -248,8 +248,10 @@ final class AuthManager {
                 loginPassword: shouldSave ? password : nil
             )
             if shouldSave {
+                let extraHosts = activeAccount.map { [$0.siteHost] } ?? []
                 await savePortalLoginInfo(
                     portalURL: siteURL,
+                    additionalHosts: extraHosts,
                     username: username,
                     password: password
                 )

@@ -986,12 +986,12 @@ struct CourseDetailView: View {
                 if isSameMoodleSite(destination),
                    let prepared = try? await syncEngine.prepareWebActivitySession(for: destination, account: account) {
                     guard activeWebActivity?.id == requestID else { return }
-                    activeWebActivity = WebActivityRequest(
+                    activeWebActivity = makePreparedWebActivityRequest(
                         id: requestID,
                         title: title,
-                        targetURL: prepared.url,
-                        cookies: prepared.cookies,
-                        isPreparing: false
+                        prepared: prepared,
+                        account: account,
+                        syncEngine: syncEngine
                     )
                 } else {
                     guard activeWebActivity?.id == requestID else { return }
@@ -1045,20 +1045,25 @@ struct CourseDetailView: View {
 
         let requestID = request.id
         Task { @MainActor in
-            var finalURL = url
-            var finalCookies: [CodableHTTPCookie]?
             if let prepared = try? await syncEngine.prepareWebActivitySession(for: url, account: account) {
-                finalURL = prepared.url
-                finalCookies = prepared.cookies
+                guard activeWebActivity?.id == requestID else { return }
+                activeWebActivity = makePreparedWebActivityRequest(
+                    id: requestID,
+                    title: title,
+                    prepared: prepared,
+                    account: account,
+                    syncEngine: syncEngine
+                )
+            } else {
+                guard activeWebActivity?.id == requestID else { return }
+                activeWebActivity = WebActivityRequest(
+                    id: requestID,
+                    title: title,
+                    targetURL: url,
+                    cookies: nil,
+                    isPreparing: false
+                )
             }
-            guard activeWebActivity?.id == requestID else { return }
-            activeWebActivity = WebActivityRequest(
-                id: requestID,
-                title: title,
-                targetURL: finalURL,
-                cookies: finalCookies,
-                isPreparing: false
-            )
         }
     }
 
@@ -1079,13 +1084,11 @@ struct CourseDetailView: View {
             statusMessage: "Loading \(title)…"
         )
 
-        var finalURL = url
-        var finalCookies: [CodableHTTPCookie]?
+        var preparedSession: PreparedWebActivitySession?
         if let account,
            let syncEngine,
            let prepared = try? await syncEngine.prepareWebActivitySession(for: url, account: account) {
-            finalURL = prepared.url
-            finalCookies = prepared.cookies
+            preparedSession = prepared
         }
 
         guard !Task.isCancelled, webLoadGeneration == generation else { return }
@@ -1094,12 +1097,45 @@ struct CourseDetailView: View {
         }
         guard inlineWebActivity?.id == requestID else { return }
 
-        inlineWebActivity = WebActivityRequest(
-            id: requestID,
+        if let preparedSession, let account, let syncEngine {
+            inlineWebActivity = makePreparedWebActivityRequest(
+                id: requestID,
+                title: title,
+                prepared: preparedSession,
+                account: account,
+                syncEngine: syncEngine
+            )
+        } else {
+            inlineWebActivity = WebActivityRequest(
+                id: requestID,
+                title: title,
+                targetURL: url,
+                cookies: nil,
+                isPreparing: false
+            )
+        }
+    }
+
+    private func makePreparedWebActivityRequest(
+        id: UUID,
+        title: String,
+        prepared: PreparedWebActivitySession,
+        account: MoodleAccount,
+        syncEngine: SyncEngine
+    ) -> WebActivityRequest {
+        WebActivityRequest(
+            id: id,
             title: title,
-            targetURL: finalURL,
-            cookies: finalCookies,
-            isPreparing: false
+            targetURL: prepared.url,
+            cookies: prepared.cookies,
+            savedLogin: prepared.savedLogin,
+            moodleHost: prepared.moodleHost,
+            isPreparing: false,
+            onCookiesUpdated: { cookies in
+                Task { @MainActor in
+                    await syncEngine.updateStoredWebCookies(cookies, for: account)
+                }
+            }
         )
     }
 

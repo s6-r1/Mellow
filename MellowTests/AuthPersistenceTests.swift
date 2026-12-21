@@ -175,6 +175,56 @@ struct AuthPersistenceTests {
         #expect(savedPortal?.password == "portal-password")
         #expect(savedPortal?.cookies.contains(portalCookie) == true)
     }
+
+    @MainActor
+    @Test("Direct login saves credentials and SyncEngine prepares web quiz session with login and cookies")
+    func directLoginPreparesQuizSessionWithSavedCredentialsAndCookies() async throws {
+        let suiteName = "mellow.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = TestInMemoryKeychainStore()
+        let apiClient = TestDirectLoginAPIClient()
+        let manager = AuthManager(
+            apiClient: apiClient,
+            keychain: keychain,
+            userDefaults: defaults
+        )
+
+        await manager.signInDirect(
+            siteURLString: "https://moodle.example.edu",
+            username: "student1",
+            password: "mypassword",
+            saveLoginInfo: true
+        )
+
+        let account = try #require(manager.activeAccount)
+        #expect(account.authKind == .mobileToken)
+        #expect(account.loginMethod == .directLogin)
+
+        let savedPortal = await manager.loadSavedPortalLogin(for: ["moodle.example.edu"])
+        #expect(savedPortal?.username == "student1")
+        #expect(savedPortal?.password == "mypassword")
+
+        let syncEngine = SyncEngine(apiClient: apiClient, keychain: keychain)
+        let quizURL = URL(string: "https://moodle.example.edu/mod/quiz/view.php?id=42")!
+        let initialSession = try await syncEngine.prepareWebActivitySession(for: quizURL, account: account)
+        #expect(initialSession.url == quizURL)
+        #expect(initialSession.moodleHost == "moodle.example.edu")
+        #expect(initialSession.savedLogin == WebActivitySavedLogin(username: "student1", password: "mypassword"))
+        #expect(initialSession.cookies == nil)
+
+        let moodleCookie = CodableHTTPCookie(
+            name: "MoodleSession",
+            value: "quiz-session-cookie",
+            domain: "moodle.example.edu"
+        )
+        await syncEngine.updateStoredWebCookies([moodleCookie], for: account)
+
+        let refreshedSession = try await syncEngine.prepareWebActivitySession(for: quizURL, account: account)
+        #expect(refreshedSession.cookies == [moodleCookie])
+        #expect(refreshedSession.savedLogin == WebActivitySavedLogin(username: "student1", password: "mypassword"))
+    }
 }
 
 private actor TestInMemoryKeychainStore: KeychainStoring {
@@ -219,6 +269,52 @@ private actor TestStubAPIClient: MoodleAPIClientProtocol {
 
     func fetchSiteInfo(siteURL: URL, token: String) async throws -> MoodleSiteInfoDTO {
         throw MoodleAPIError.notImplementedInPhase1
+    }
+
+    func fetchUserCourses(siteURL: URL, token: String, userID: Int) async throws -> [MoodleCourseDTO] {
+        throw MoodleAPIError.notImplementedInPhase1
+    }
+
+    func fetchCourseContents(siteURL: URL, token: String, courseID: Int) async throws -> [MoodleCourseSectionDTO] {
+        throw MoodleAPIError.notImplementedInPhase1
+    }
+
+    func fetchAssignments(siteURL: URL, token: String, courseIDs: [Int]) async throws -> MoodleAssignmentsResponseDTO {
+        throw MoodleAPIError.notImplementedInPhase1
+    }
+
+    func fetchGradeItems(siteURL: URL, token: String, courseID: Int, userID: Int) async throws -> MoodleGradeReportDTO {
+        throw MoodleAPIError.notImplementedInPhase1
+    }
+
+    func fetchCalendarEvents(siteURL: URL, token: String, timeStart: TimeInterval, timeEnd: TimeInterval) async throws -> MoodleCalendarEventsResponseDTO {
+        throw MoodleAPIError.notImplementedInPhase1
+    }
+}
+
+private actor TestDirectLoginAPIClient: MoodleAPIClientProtocol {
+    func exchangeQRLoginTokens(siteURL: URL, qrLoginKey: String, userID: Int) async throws -> MoodleQRLoginTokensDTO {
+        throw MoodleAPIError.notImplementedInPhase1
+    }
+
+    func directLogin(siteURL: URL, username: String, password: String) async throws -> MoodleQRLoginTokensDTO {
+        MoodleQRLoginTokensDTO(token: "test-token", privatetoken: nil)
+    }
+
+    func fetchSiteInfo(siteURL: URL, token: String) async throws -> MoodleSiteInfoDTO {
+        MoodleSiteInfoDTO(
+            sitename: "Example Moodle",
+            username: "student1",
+            firstname: "Test",
+            lastname: "Student",
+            fullname: "Test Student",
+            userid: 101,
+            siteurl: "https://moodle.example.edu",
+            userpictureurl: nil,
+            release: nil,
+            version: nil,
+            functions: nil
+        )
     }
 
     func fetchUserCourses(siteURL: URL, token: String, userID: Int) async throws -> [MoodleCourseDTO] {
